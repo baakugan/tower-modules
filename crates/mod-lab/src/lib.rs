@@ -78,7 +78,7 @@ pub use mcp::tools as mcp_tools;
 
 /// The env switches one app instance reads (ADR 0026 §5). Every variable is `<PREFIX>_LAB…`, so each
 /// app configures its own engine side by side: zwerk passes `ZWERK` (`ZWERK_LAB`, `ZWERK_LAB_QUEUE`,
-/// `ZWERK_LAB_UNIT`, `ZWERK_LAB_COMFY`, `ZWERK_LAB_GATE`, `ZWERK_LAB_MIN_RAM_GB`), TriebWerk passes
+/// `ZWERK_LAB_UNIT`, `ZWERK_LAB_COMFY`, `ZWERK_LAB_GATE`, `ZWERK_LAB_GPU`, `ZWERK_LAB_MIN_RAM_GB`), TriebWerk passes
 /// `TW` (`TW_LAB`, …). Nothing in the crate names an app.
 #[derive(Debug, Clone, Copy)]
 pub struct LabEnv {
@@ -244,7 +244,7 @@ mod instance_tests {
     fn zwerk_instance_keeps_todays_env_var_names() {
         let zwerk = LabInstance { app: "zwerk", env_prefix: "ZWERK", surface: LabSurface::RowsAndPage { entity: "products" } };
         let env = zwerk.env();
-        for suffix in ["LAB", "LAB_QUEUE", "LAB_UNIT", "LAB_COMFY", "LAB_GATE", "LAB_MIN_RAM_GB"] {
+        for suffix in ["LAB", "LAB_QUEUE", "LAB_UNIT", "LAB_COMFY", "LAB_GATE", "LAB_GPU", "LAB_MIN_RAM_GB"] {
             assert_eq!(env.name(suffix), format!("ZWERK_{suffix}"));
         }
         // a second app derives its own names from its own prefix — no app name is baked into the crate
