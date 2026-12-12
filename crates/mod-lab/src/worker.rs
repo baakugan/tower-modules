@@ -68,6 +68,12 @@ pub fn comfy_base(env: LabEnv) -> String {
     env.var("LAB_COMFY").unwrap_or_else(|| "http://127.0.0.1:8188".into())
 }
 
+/// The GPU device (`resources.toml` `[devices.<name>]`) a cold run claims: the card ComfyUI runs on.
+/// Overridable per instance (`<PREFIX>_LAB_GPU`, e.g. `gpu1`), default `gpu0`.
+pub fn lab_gpu(env: LabEnv) -> String {
+    env.var("LAB_GPU").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "gpu0".into())
+}
+
 /// Base of the model gate (tw-gate, ADR 0038) in front of the local chat model — the one place that
 /// knows which engine runs. Overridable per instance (`<PREFIX>_LAB_GATE`).
 pub fn gate_base(env: LabEnv) -> String {
@@ -138,8 +144,8 @@ impl Config {
 
 // ── queue mode (tower-queued) ─────────────────────────────────────────────────────────────────────
 
-/// gpu0 claim of a cold run: Klein peaks at ~15.8 GB VRAM; with the daemon's 512 MiB margin a claim
-/// above ~15.6 GiB would never pass the reality check on the 16303 MiB card.
+/// GPU claim of a cold run (device `lab_gpu`): Klein peaks at ~15.8 GB VRAM; with the daemon's 512 MiB margin
+/// a claim above ~15.6 GiB would never pass the reality check on a 16303 MiB card.
 pub const NEED_GPU0_MIB: u64 = 14_000;
 /// ram claim: 32 GiB + the daemon's 4 GiB ram margin = today's 36 GB MemAvailable guard.
 pub const NEED_RAM_MIB: u64 = 32_768;
@@ -156,12 +162,11 @@ pub const MODEL_HOLDER: &str = "model@zwerk-lab";
 
 /// The run's step needs: lanes `gpu` + `llm`. A warm engine (unit already up) claims only the lanes:
 /// its VRAM/RAM are already in use, and nvidia-smi cannot tell whose, so a device claim would never pass
-/// the reality check.
-pub fn job_needs(warm: bool) -> tower_queue::Needs {
+/// the reality check. A cold run claims `gpu` (the device ComfyUI runs on, `lab_gpu`) and ram.
+pub fn job_needs(warm: bool, gpu: &str) -> tower_queue::Needs {
     let mut n = tower_queue::Needs { lanes: vec![LANE.into(), MODEL_LANE.into()], ..Default::default() };
     if !warm {
-        n.devices.insert("gpu0".into(), NEED_GPU0_MIB);
-        n.devices.insert("ram".into(), NEED_RAM_MIB);
+        n.devices.insert(gpu.into(), NEED_GPU0_MIB);
     }
     n
 }
@@ -263,7 +268,7 @@ async fn admit(db: &Arc<Db>, engine: &Arc<dyn Engine>, cfg: &Config, id: i64, wa
             Err(e) => return Admit::Fallback(format!("Modell-Lease: {e}")),
         }
     }
-    let job = NewJob { name: format!("Image Lab Lauf {id}"), holder: Some(crate::ACTOR.into()), priority: 0, steps: vec![job_needs(warm)], ttl_s: Some(cfg.queue_ttl_s), meta: Some(json!({ "origin": ORIGIN })) };
+    let job = NewJob { name: format!("Image Lab Lauf {id}"), holder: Some(crate::ACTOR.into()), priority: 0, steps: vec![job_needs(warm, &lab_gpu(cfg.env))], ttl_s: Some(cfg.queue_ttl_s), meta: Some(json!({ "origin": ORIGIN })) };
     let job_id = match engine.q_enqueue(job).await {
         Ok(it) => it.id,
         Err(e) => {
@@ -1899,7 +1904,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         let j = &items[0];
         assert_eq!((j.kind, j.state), (tower_queue::Kind::Job, tower_queue::State::Done));
-        assert_eq!(j.steps[0], job_needs(false), "cold run claims gpu0 + ram + lanes gpu and llm");
+        assert_eq!(j.steps[0], job_needs(false, "gpu0"), "cold run claims gpu0 + ram + lanes gpu and llm");
         assert_eq!(j.steps[0].lanes, vec!["gpu".to_string(), "llm".to_string()]);
         assert_eq!(j.meta.as_ref().and_then(|m| m["origin"].as_str()), Some(ORIGIN), "the Jobs table shows where the run came from");
         assert_eq!(j.steps[0].devices.get("gpu0"), Some(&NEED_GPU0_MIB));
@@ -1944,7 +1949,7 @@ mod tests {
         {
             let mut g = fake.queue.lock().unwrap();
             let s = g.as_mut().unwrap();
-            s.acquire(tower_queue::NewLease { holder: "x".into(), needs: job_needs(true), ..Default::default() }, ms()).unwrap();
+            s.acquire(tower_queue::NewLease { holder: "x".into(), needs: job_needs(true, "gpu0"), ..Default::default() }, ms()).unwrap();
             s.tick(ms());
         }
         let id = seed(&db, &sha, "pending", 0);
@@ -1984,9 +1989,24 @@ mod tests {
         let id = seed(&db, &sha, "pending", 0);
         run_q(&db, &dir, &fake, id).await;
         assert_eq!(row(&db, id)["status"], "done");
-        assert_eq!(fake.q_item(1).steps[0], job_needs(true));
-        assert!(job_needs(true).devices.is_empty());
+        assert_eq!(fake.q_item(1).steps[0], job_needs(true, "gpu0"));
+        assert!(job_needs(true, "gpu0").devices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `<PREFIX>_LAB_GPU` moves the cold-run device claim to the card ComfyUI runs on (two-engine Tower:
+    /// the EVGA is `gpu1`); unset or blank keeps `gpu0`.
+    #[test]
+    fn lab_gpu_env_moves_the_cold_run_claim() {
+        let env = crate::LabEnv::new("LABGPUTEST");
+        assert_eq!(lab_gpu(env), "gpu0");
+        // SAFETY: a variable no other test reads (own prefix), set before any reader in this test
+        unsafe { std::env::set_var("LABGPUTEST_LAB_GPU", "gpu1") };
+        let n = job_needs(false, &lab_gpu(env));
+        assert_eq!((n.devices.get("gpu1"), n.devices.get("gpu0")), (Some(&NEED_GPU0_MIB), None), "cold run claims gpu1, not gpu0");
+        assert!(job_needs(true, &lab_gpu(env)).devices.is_empty(), "a warm run still claims no device");
+        unsafe { std::env::set_var("LABGPUTEST_LAB_GPU", " ") };
+        assert_eq!(lab_gpu(env), "gpu0");
     }
 
     #[tokio::test]
