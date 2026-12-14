@@ -502,7 +502,7 @@ mod-local = { path = "crates/mod-local" }
         let m = ReposModule::new(i);
         let src = m.inst.clone();
         let mods: Vec<Arc<dyn Module>> = vec![Arc::new(m)];
-        (src, Wiki::new(&mods, &[], "philip"))
+        (src, Wiki::new(&mods, &[], &rusqlite::Connection::open_in_memory().unwrap(), "philip"))
     }
 
     #[test]
