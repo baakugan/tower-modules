@@ -155,6 +155,9 @@ pub struct LabInstance {
     /// Whether a run may land on a product is NOT decided here — it is a property of the run
     /// ([`runs::require_product_subject`]).
     pub surface: LabSurface,
+    /// Permission a user needs to see Image Lab at all (ADR 0052 §3): `Some("lab")` gates the module,
+    /// `None` = visible to everyone. Set per instance by each app.
+    pub permission: Option<&'static str>,
 }
 
 impl LabInstance {
@@ -201,6 +204,12 @@ impl Module for LabModule {
     fn label(&self) -> &'static str {
         "Image Lab"
     }
+    fn permission(&self) -> Option<&'static str> {
+        self.inst.permission
+    }
+    fn pages(&self) -> &'static [&'static str] {
+        &[ID]
+    }
     fn crate_dir(&self) -> Option<&'static str> {
         Some("~/projects/tower-modules/crates/mod-lab")
     }
@@ -229,7 +238,7 @@ impl Module for LabModule {
 /// any thread. The crate owns no domain tables, so this is all its tests need — no app crate involved.
 #[doc(hidden)]
 pub fn test_init() {
-    let mods: Vec<std::sync::Arc<dyn Module>> = vec![std::sync::Arc::new(LabModule::new(LabInstance { app: "zwerk", env_prefix: "ZWERK", surface: LabSurface::RowsAndPage { entity: "products" } }))];
+    let mods: Vec<std::sync::Arc<dyn Module>> = vec![std::sync::Arc::new(LabModule::new(LabInstance { app: "zwerk", env_prefix: "ZWERK", surface: LabSurface::RowsAndPage { entity: "products" }, permission: Some("lab") }))];
     tower_core::module::init_registry(&mods).unwrap();
 }
 
@@ -242,13 +251,13 @@ mod instance_tests {
     /// harness's own flag, is unrelated and stays as-is.)
     #[test]
     fn zwerk_instance_keeps_todays_env_var_names() {
-        let zwerk = LabInstance { app: "zwerk", env_prefix: "ZWERK", surface: LabSurface::RowsAndPage { entity: "products" } };
+        let zwerk = LabInstance { app: "zwerk", env_prefix: "ZWERK", surface: LabSurface::RowsAndPage { entity: "products" }, permission: None };
         let env = zwerk.env();
         for suffix in ["LAB", "LAB_QUEUE", "LAB_UNIT", "LAB_COMFY", "LAB_GATE", "LAB_GPU", "LAB_MIN_RAM_GB"] {
             assert_eq!(env.name(suffix), format!("ZWERK_{suffix}"));
         }
         // a second app derives its own names from its own prefix — no app name is baked into the crate
-        let tw = LabInstance { app: "triebwerk", env_prefix: "TW", surface: LabSurface::Page };
+        let tw = LabInstance { app: "triebwerk", env_prefix: "TW", surface: LabSurface::Page, permission: None };
         assert_eq!(tw.env().name("LAB"), "TW_LAB");
         assert_eq!(tw.env().name("LAB_QUEUE"), "TW_LAB_QUEUE");
     }
@@ -257,19 +266,19 @@ mod instance_tests {
     /// `Page` is the module page `#lab` alone, `RowsAndPage` — zwerk's shape — has BOTH doors.
     #[test]
     fn surface_switch_follows_the_lab_surface() {
-        let rows = LabModule::new(LabInstance { app: "test", env_prefix: "TEST", surface: LabSurface::Rows { entity: "products" } });
+        let rows = LabModule::new(LabInstance { app: "test", env_prefix: "TEST", surface: LabSurface::Rows { entity: "products" }, permission: None });
         assert_eq!(rows.row_actions().len(), 2, "a rows instance keeps the two cockpit actions");
         assert_eq!(rows.row_actions().iter().map(|a| a.id).collect::<Vec<_>>(), vec!["lab", "lab-set"]);
         assert_eq!(rows.row_actions()[0].entity, "products");
         assert!(rows.inst.page().is_none(), "a rows instance exposes no page");
         assert_eq!(rows.inst.surface.as_str(), "rows");
 
-        let page = LabModule::new(LabInstance { app: "triebwerk", env_prefix: "TW", surface: LabSurface::Page });
+        let page = LabModule::new(LabInstance { app: "triebwerk", env_prefix: "TW", surface: LabSurface::Page, permission: None });
         assert!(page.row_actions().is_empty(), "a page instance exposes no row actions");
         assert_eq!(page.inst.page(), Some(LabPage { id: "lab", icon: "🎨" }), "a page instance exposes the module page");
         assert_eq!(page.inst.surface.as_str(), "page");
 
-        let both = LabModule::new(LabInstance { app: "zwerk", env_prefix: "ZWERK", surface: LabSurface::RowsAndPage { entity: "products" } });
+        let both = LabModule::new(LabInstance { app: "zwerk", env_prefix: "ZWERK", surface: LabSurface::RowsAndPage { entity: "products" }, permission: None });
         assert_eq!(both.row_actions().len(), 2, "rows+page keeps the two cockpit actions");
         assert_eq!(both.inst.page(), Some(LabPage { id: "lab", icon: "🎨" }), "rows+page exposes the module page too");
         assert_eq!(both.inst.row_entity(), Some("products"));
@@ -833,7 +842,7 @@ mod web {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let host = host(&dir);
-            let inst = Arc::new(LabInstance { app: "triebwerk", env_prefix: "TW", surface: crate::LabSurface::Page });
+            let inst = Arc::new(LabInstance { app: "triebwerk", env_prefix: "TW", surface: crate::LabSurface::Page, permission: None });
             let (boundary, body) = multipart_model(48 * MB); // over the kernel's 40 MB, under MAX_UPLOAD
 
             // what used to happen: the handler sees the kernel's 40 MB limit and fails mid-body

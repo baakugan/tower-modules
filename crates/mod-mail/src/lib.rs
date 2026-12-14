@@ -324,6 +324,9 @@ impl Module for MailModule {
     fn permission(&self) -> Option<&'static str> {
         Some(PERMISSION)
     }
+    fn pages(&self) -> &'static [&'static str] {
+        &[ID]
+    }
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS
     }
