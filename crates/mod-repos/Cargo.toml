@@ -18,3 +18,7 @@ tokio.workspace = true
 tracing.workspace = true
 # module contract (ADR 0006 / 0016): the kernel only — never an app crate, never another module crate
 tower-core.workspace = true
+
+[dev-dependencies]
+# the wiki test opens an in-memory connection for the kernel's Wiki::new (ADR 0052 grants signature)
+rusqlite = "0.37"

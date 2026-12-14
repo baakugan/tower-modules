@@ -294,6 +294,12 @@ impl Module for ModlabModule {
     fn label(&self) -> &'static str {
         "Modlab"
     }
+    fn permission(&self) -> Option<&'static str> {
+        Some(ID)
+    }
+    fn pages(&self) -> &'static [&'static str] {
+        &[ID]
+    }
     fn crate_dir(&self) -> Option<&'static str> {
         Some("~/projects/tower-modules/crates/mod-modlab")
     }
