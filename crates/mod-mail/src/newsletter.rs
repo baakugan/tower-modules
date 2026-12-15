@@ -317,9 +317,9 @@ pub fn unsubscribe(db: &Db, inst: &MailInstance, email: &str, remove: bool, acto
     let e = email.trim().to_lowercase();
     anyhow::ensure!(crate::render::valid_addr(&e), "invalid address: {email:?}");
     if !remove && let Some(src) = &inst.newsletter_source {
-        let n = src.unsubscribe(db, &e, actor)?;
+        let (n, batch) = src.unsubscribe(db, &e, actor)?;
         if n > 0 {
-            return Ok(json!({"ok": true, "email": e, "changed": true, "host": n}));
+            return Ok(json!({"ok": true, "email": e, "changed": true, "host": n, "batch": batch}));
         }
     }
     let mut v = db.write(|c| unsub_set(c, &e, remove, actor, note))?;
@@ -858,12 +858,12 @@ mod tests {
                 .map(|(e, n)| crate::NewsletterRecipient { email: e.into(), name: n.into() })
                 .collect())
         }
-        fn unsubscribe(&self, _db: &Db, email: &str, actor: &str) -> Result<usize> {
+        fn unsubscribe(&self, _db: &Db, email: &str, actor: &str) -> Result<(usize, Option<i64>)> {
             if email != "bob@y.de" {
-                return Ok(0);
+                return Ok((0, None));
             }
             self.unsubbed.lock().unwrap().push((email.into(), actor.into()));
-            Ok(1)
+            Ok((1, None))
         }
         fn counts(&self, _c: &Connection) -> Result<Vec<(String, i64)>> {
             Ok(vec![("Abonniert".into(), 2), ("Abgemeldet".into(), 1)])
