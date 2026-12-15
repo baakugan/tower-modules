@@ -33,6 +33,7 @@ const MAIL_T = {
     'n.done': 'Fertig: {sent} gesendet, {failed} fehlgeschlagen, {skipped} übersprungen{more}', 'n.stop': 'Stopp',
     'n.open_rate': '5 · Kampagnen und Öffnungsrate', 'n.history': '{n} Kampagnen', 'n.rate': 'Öffnungsrate {pct} % ({opened} von {sent}, laut Resend-Ereignissen)', 'n.tpl_dot': 'Vorlage gespeichert', 'n.tpl_none': 'keine Vorlage',
     'n.unsub': '6 · Abmeldungen', 'n.unsub_hint': '„Abmelden“-Antworten hier eintragen — diese Adressen bekommen nie wieder einen Newsletter.', 'n.unsub_host': 'Ein bekannter Kunde wird dabei auf „Abgemeldet“ gesetzt; eine unbekannte Adresse kommt in die lokale Sperrliste.', 'n.source': 'Quelle: {s}', 'n.unsub_done_host': '{e}: Kunde abgemeldet', 'n.unsub_add': 'Abmelden', 'n.unsub_rm': 'entfernen', 'n.unsub_none': 'Keine lokalen Abmeldungen.',
+    'n.unsub_undo_on': 'Newsletter: {e} abgemeldet', 'n.unsub_undo_rm': 'Newsletter: {e} wieder eingetragen',
     'n.h_when': 'Gestartet', 'n.h_subject': 'Betreff', 'n.h_state': 'Status', 'n.h_sent': 'Gesendet', 'n.h_failed': 'Fehler', 'n.h_opens': 'Öffnungen',
     'c.intro': 'Eigene Mails: JSON-Datei ablegen (oder einfügen) — die Mails landen in einer Warteschlange, die du prüfst, ansiehst und von Hand sendest. Importieren sendet nie etwas. Automationen nutzen dieselbe Schlange über POST /api/m/mail/custom/import oder das MCP-Werkzeug mail_draft.',
     'c.drop': 'JSON-Datei hier ablegen', 'c.or': 'oder', 'c.pick': 'Datei wählen …', 'c.paste': '… oder JSON einfügen:',
@@ -95,6 +96,7 @@ const MAIL_T = {
     'n.done': 'Done: {sent} sent, {failed} failed, {skipped} skipped{more}', 'n.stop': 'Stop',
     'n.open_rate': '5 · Campaigns and open rate', 'n.history': '{n} campaigns', 'n.rate': 'Open rate {pct} % ({opened} of {sent}, from Resend events)', 'n.tpl_dot': 'template saved', 'n.tpl_none': 'no template',
     'n.unsub': '6 · Opt-outs', 'n.unsub_hint': 'Enter “unsubscribe” replies here — these addresses never get a newsletter again.', 'n.unsub_host': 'A known contact is marked unsubscribed in the host list; an unknown address goes to the local block list.', 'n.source': 'Source: {s}', 'n.unsub_done_host': '{e}: contact unsubscribed', 'n.unsub_add': 'Opt out', 'n.unsub_rm': 'remove', 'n.unsub_none': 'No local opt-outs.',
+    'n.unsub_undo_on': 'Newsletter: {e} unsubscribed', 'n.unsub_undo_rm': 'Newsletter: {e} re-added',
     'n.h_when': 'Started', 'n.h_subject': 'Subject', 'n.h_state': 'State', 'n.h_sent': 'Sent', 'n.h_failed': 'Failed', 'n.h_opens': 'Opens',
     'c.intro': 'Custom — bring your own mails. Drop a JSON file (or paste it) and the mails land in a queue you review, preview and send by hand. Importing never sends anything. Automations use the same queue through POST /api/m/mail/custom/import or the MCP tool mail_draft.',
     'c.drop': 'Drop a JSON file here', 'c.or': 'or', 'c.pick': 'Choose file…', 'c.paste': '…or paste JSON:',
@@ -646,7 +648,14 @@ async function mlNewsletter(sc) {
   const unEmail = h('input', { class: 'inp', type: 'email', placeholder: 'name@example.com', style: 'max-width:260px' });
   const unsub = async (email, remove) => {
     const r = await api(`${MAIL_API}/newsletter/unsub`, { body: { email, remove } }).catch(fail); if (!r) return;
-    if (r.host) toast(mt('n.unsub_done_host', { e: r.email })); mlOpen('newsletter');
+    const label = mt(remove ? 'n.unsub_undo_rm' : 'n.unsub_undo_on', { e: r.email });
+    if (r.batch) pushUndo(r.batch, label);
+    else if (!r.host && r.changed) pushUndo(async () => {
+      await api(`${MAIL_API}/newsletter/unsub`, { body: { email: r.email, remove: !remove } });
+      if (S.review && S.page === 'mail') mlOpen('newsletter');
+    }, label);
+    else if (r.host) toast(mt('n.unsub_done_host', { e: r.email }));
+    mlOpen('newsletter');
   };
   const unList = (d.unsubs || []).length ? h('ul', { style: 'margin:6px 0' }, d.unsubs.map(u => h('li', {}, `${u.email} `, mlHint(String(u.created_at || '').slice(0, 10)), ' ',
     h('button', { class: 'btn sm', onclick: () => unsub(u.email, true) }, mt('n.unsub_rm'))))) : mlHint(mt('n.unsub_none'));

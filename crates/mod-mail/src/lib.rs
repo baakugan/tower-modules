@@ -167,8 +167,9 @@ pub trait NewsletterSource: Send + Sync {
     /// de-duplicates them and drops local opt-outs. Called inside a read transaction.
     fn recipients(&self, c: &rusqlite::Connection) -> anyhow::Result<Vec<NewsletterRecipient>>;
     /// Record an opt-out in the host's data (through its write door, with `actor`). Returns how many host records
-    /// changed; 0 = the address is not in the host's data (mod-mail then keeps a local opt-out instead).
-    fn unsubscribe(&self, db: &Db, email: &str, actor: &str) -> anyhow::Result<usize>;
+    /// match the address and the undo batch of the writes (`None` when nothing changed); 0 matches = the address
+    /// is not in the host's data (mod-mail then keeps a local opt-out instead).
+    fn unsubscribe(&self, db: &Db, email: &str, actor: &str) -> anyhow::Result<(usize, Option<i64>)>;
     /// Per-status counts for the tab's chips, e.g. `[("Abonniert", 370), ("Abgemeldet", 52)]`. Empty = no chips.
     fn counts(&self, _c: &rusqlite::Connection) -> anyhow::Result<Vec<(String, i64)>> {
         Ok(vec![])
