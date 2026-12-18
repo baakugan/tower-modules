@@ -1,5 +1,6 @@
-/* Modlab (shared crate mod-modlab, ADR 0042/0044) — `#modlab`: the playground. The overview is a grid of square icon
-   tiles, one per experiment (active and parked alike; status, dates and plan live in the kernel tooltip).
+/* Modlab (shared crate mod-modlab, ADR 0042/0044) — `#modlab`: the playground. The overview is a numbered list of
+   every experiment (active and parked alike) under the heading „Current Experiments", in the kernel's list pattern
+   (.wk-row / .wk-sg / ol.wk-guides, as the wiki's guides list); status, dates and plan live in the kernel tooltip.
    `#modlab&x=<slug>` mounts one experiment: its index.html, its style.css (scoped), its main.js (ES module, dynamic
    import — only now, never in /modules.js). Leaving runs the experiment's cleanups and removes its root and style.
    Served inside /modules.js after app.js, so it uses the kernel globals: h, $, api, toast, fail, ask, S, renderSide,
@@ -8,7 +9,7 @@
    Every helper is prefixed `ml…`: a bare `load`/`render` would shadow the kernel global. */
 (() => {
   const BASE = '/api/m/modlab';
-  // shown = the slug on screen ('' = the grid, undefined = nothing yet); seq = the latest route; cur = the mounted experiment
+  // shown = the slug on screen ('' = the list, undefined = nothing yet); seq = the latest route; cur = the mounted experiment
   const ML = { shown: undefined, seq: 0, cur: null };
   const onPage = () => S.review && S.page === 'modlab';
   const isOurs = () => /^#modlab(&|$)/.test(location.hash);
@@ -17,8 +18,8 @@
   const ML_T = {
     en: {
       status: 'Status', created: 'Created', backend: 'Backend', yes: 'yes', no: 'no', plan: 'Plan', experiment: 'Experiment',
-      active: 'active', parked: 'parked', del: 'Delete', empty: 'No experiments yet.',
-      back: 'All experiments', backTip: 'Back to the experiment grid',
+      active: 'active', parked: 'parked', del: 'Delete', empty: 'No experiments yet.', current: 'Current Experiments',
+      back: 'All experiments', backTip: 'Back to the experiments',
       dropAsk: (s, n) => `Delete the stored data of "${s}"? Its ${n} ${n === 1 ? 'key goes' : 'keys go'} for good.`,
       dropped: s => `Stored data of ${s} deleted`,
       dev: env => `Dev: experiments are read from ${env} on every request.`,
@@ -27,7 +28,7 @@
     },
     de: {
       status: 'Status', created: 'Erstellt', backend: 'Backend', yes: 'ja', no: 'nein', plan: 'Plan', experiment: 'Experiment',
-      active: 'aktiv', parked: 'geparkt', del: 'Löschen', empty: 'Noch keine Experimente.',
+      active: 'aktiv', parked: 'geparkt', del: 'Löschen', empty: 'Noch keine Experimente.', current: 'Aktuelle Experimente',
       back: 'Alle Experimente', backTip: 'Zurück zur Experiment-Übersicht',
       dropAsk: (s, n) => `Gespeicherte Daten von „${s}“ löschen? ${n === 1 ? 'Der Schlüssel geht' : `Alle ${n} Schlüssel gehen`} endgültig verloren.`,
       dropped: s => `Gespeicherte Daten von ${s} gelöscht`,
@@ -45,16 +46,13 @@
   }
 
   const CSS = `
-/* #view is overflow:hidden (the kernel's pages bring their own scroll box, like .scroll): the grid and every
+/* #view is overflow:hidden (the kernel's pages bring their own scroll box, like .scroll): the list and every
    mounted experiment fill it and scroll themselves */
 .ml-wrap,[data-modlab]{position:absolute;inset:0;overflow:auto}
 .ml-wrap{padding:16px}
-.ml-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px}
-.ml-tile{aspect-ratio:1;display:grid;place-items:center;border:1px solid var(--line);border-radius:var(--radius);cursor:pointer;color:var(--ink);text-decoration:none;box-sizing:border-box}
-.ml-tile:hover,.ml-tile:focus-visible{border-color:var(--line-strong);background:var(--raised);outline:none}
-.ml-ico{width:48px;height:48px;background:currentColor;mask:center / contain no-repeat;pointer-events:none}
-.ml-img{width:48px;height:48px;object-fit:contain;pointer-events:none}
-.ml-mono{font-size:1.6rem;font-weight:600;letter-spacing:.04em;pointer-events:none}
+.ml-ico{width:18px;height:18px;background:currentColor;mask:center / contain no-repeat;pointer-events:none;flex:none}
+.ml-img{width:18px;height:18px;object-fit:contain;pointer-events:none;flex:none}
+.ml-mono{font-size:.8rem;font-weight:600;letter-spacing:.04em;pointer-events:none}
 .ml-notes{margin-top:24px;display:grid;font-size:.9rem}
 .ml-line{display:flex;align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line);color:var(--ink-2)}
 .ml-line.ml-err{color:var(--warn)}
@@ -71,8 +69,10 @@
     return r.text();
   }
 
-  /* ── the overview grid ──────────────────────────────────────────────────────────────────────────────── */
-  function mlTile(e) {
+  /* ── the overview list ─────────────────────────────────────────────────────────────────────────────── */
+  /** One experiment as a list row: the kernel's list pattern (ol.wk-guides > li > button.wk-slot, as the wiki's
+   *  guides list); icon + title, the spec in the kernel tooltip. */
+  function mlItem(e) {
     const href = `#modlab&x=${e.slug}`;
     // an SVG icon is painted in the text colour through a mask (dark and light theme alike); a PNG keeps its colours
     const icon = !e.icon ? h('span', { class: 'ml-mono', 'aria-hidden': 'true' }, mlMono(e.title))
@@ -81,8 +81,8 @@
     const rows = [[mlT('status'), mlT(e.status) ?? e.status], [mlT('created'), e.created], [mlT('backend'), mlT(e.has_backend ? 'yes' : 'no')]];
     if (e.plan) rows.push([mlT('plan'), e.plan]);
     // kernel tooltip (ADR 0020): the spec on the element AND a data-tip anchor attribute
-    return h('a', { class: 'ml-tile', href, 'data-href': href, 'data-title': e.title, 'aria-label': e.title, 'data-slug': e.slug, 'data-tip': '',
-      tip: { kind: 'object', head: e.title, body: e.summary, sections: [{ head: mlT('experiment'), rows }] } }, icon);
+    return h('li', {}, h('button', { class: 'wk-slot', type: 'button', 'data-href': href, 'data-title': e.title, 'aria-label': e.title, 'data-slug': e.slug, 'data-tip': '',
+      tip: { kind: 'object', head: e.title, body: e.summary, sections: [{ head: mlT('experiment'), rows }] } }, icon, h('span', { class: 'wk-nm' }, e.title)));
   }
   async function mlDropOrphan(o) {
     if (!await ask(mlT('dropAsk', o.slug, o.keys), mlT('del'))) return;
@@ -104,7 +104,7 @@
       h('span', {}, mlT('orphan', x.slug, x.keys, x.updated_at.slice(0, 10))),
       h('button', { class: 'btn sm', type: 'button', onclick: () => mlDropOrphan(x) }, mlT('del'))));
     v.replaceChildren(h('div', { class: 'ml-wrap' },
-      l.experiments.length ? h('div', { class: 'ml-grid' }, l.experiments.map(mlTile)) : h('p', { class: 'ml-empty' }, mlT('empty')),
+      l.experiments.length ? zw.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : h('p', { class: 'ml-empty' }, mlT('empty')),
       notes.length ? h('div', { class: 'ml-notes' }, notes) : null));
   }
 
@@ -169,7 +169,7 @@
     c.root.remove(); c.style?.remove();
   }
 
-  /* ── routing: #modlab = the grid, #modlab&x=<slug> = one experiment ─────────────────────────────────── */
+  /* ── routing: #modlab = the list, #modlab&x=<slug> = one experiment ────────────────────────────────── */
   function mlRoute() {
     const want = mlArg();
     if (want === ML.shown) return;
@@ -190,7 +190,7 @@
   zw.pages.modlab = { title: 'Modlab', icon: '🧪', show: mlShow, addr: () => '#modlab' + (ML.shown ? `&x=${ML.shown}` : ''),
     keywords: 'modlab playground experiment prototype try idea spielwiese prototyp ausprobieren idee' };
 
-  // the kernel's own listener only calls show() when another page was open; switching grid ↔ experiment is ours
+  // the kernel's own listener only calls show() when another page was open; switching list ↔ experiment is ours
   addEventListener('hashchange', () => { if (onPage() && isOurs()) mlRoute(); });
   // another page took #view (header nav, ⌘O, Back): the experiment closes with it
   new MutationObserver(() => { if (ML.cur && !ML.cur.root.isConnected) { mlUnmount(); ML.shown = undefined; } })
