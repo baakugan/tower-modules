@@ -79,6 +79,10 @@
   }
 
   async function showFiles() {
+    // read the address before anything rewrites it: closing the detail panel replaceStates the
+    // record address back, and the roots fetch below yields to that — a wiki-link click would
+    // otherwise land on the root's start folder instead of the linked file
+    const a = hashArgs();
     if (S.detail || $('#detail').classList.contains('open')) closeDetail();
     S.review = true; S.page = 'files'; S.start = false; S.hist = false; S.doc = null; renderSide();
     css();
@@ -88,7 +92,6 @@
     if (!F.roots) { const rv = await get('roots', {}); F.roots = rv?.roots || []; F.home = rv?.home || null; }
     v.innerHTML = '';
     if (!F.roots.length) { v.append(h('div', { class: 'fv-note' }, 'No roots configured (TW_FILES_ROOTS).')); return; }
-    const a = hashArgs();
     // a bare #files (nav click, first open, reload of that address) opens the home file, not an empty pane
     if (!a.r && F.home && F.roots.some(r => r.key === F.home.r)) { a.r = F.home.r; a.p = F.home.p; a.h = ''; a.l = 0; }
     if (!a.r || !F.roots.some(r => r.key === a.r)) a.r = F.root && F.roots.some(r => r.key === F.root) ? F.root : F.roots[0].key;
