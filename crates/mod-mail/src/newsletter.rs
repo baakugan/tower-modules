@@ -455,21 +455,37 @@ fn features_text(f: &[Feature]) -> String {
     f.iter().map(|x| std::iter::once(x.item.title.as_str()).chain(x.small()).chain(x.item.price.as_deref()).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\n\n")
 }
 
+/// The grid as the mail's text part: [`features_text`] plus, per item with a link, a line `{view}: {url}`.
+fn features_text_mail(f: &[Feature], view: &str) -> String {
+    f.iter()
+        .map(|x| match &x.url {
+            Some(u) => format!("{}\n{view}: {u}", features_text(std::slice::from_ref(x))),
+            None => features_text(std::slice::from_ref(x)),
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// The grid as HTML: two cells per row, picture over title over small print over the price in the accent (table
 /// layout: mail clients).
-fn features_html(f: &[Feature], accent: &str) -> String {
+fn features_html(f: &[Feature], accent: &str, view: &str) -> String {
     use crate::render::esc;
     let cell = |x: &Feature, pad: &str| {
+        let link = |inner: String, style: &str| match &x.url {
+            Some(u) => format!("<a href=\"{}\" style=\"{style}\">{inner}</a>", esc(u)),
+            None => inner,
+        };
         let img = if x.jpeg.is_some() {
-            format!("<img src=\"cid:{}\" alt=\"{}\" width=\"256\" style=\"display:block;width:100%;max-width:256px;height:auto;border:0;margin:0 0 10px\">", x.cid(), esc(&x.item.title))
+            link(format!("<img src=\"cid:{}\" alt=\"{}\" width=\"256\" style=\"display:block;width:100%;max-width:256px;height:auto;border:0;margin:0 0 10px\">", x.cid(), esc(&x.item.title)), "display:block;border:0;text-decoration:none")
         } else {
             String::new()
         };
+        let title = link(esc(&x.item.title), "color:#111111;text-decoration:none");
         let small = x.small().iter().map(|s| esc(s)).collect::<Vec<_>>().join("<br>");
         let price = x.item.price.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(|p| format!("<div style=\"font-size:15px;line-height:1.5;font-weight:700;color:{accent};margin-top:4px\">{}</div>", esc(p))).unwrap_or_default();
+        let shop = x.url.as_ref().map(|u| format!("<div style=\"margin-top:6px;font-size:13px;line-height:1.4\"><a href=\"{}\" style=\"color:{accent};text-decoration:underline\">{}</a></div>", esc(u), esc(view))).unwrap_or_default();
         format!(
-            "<td width=\"50%\" valign=\"top\" style=\"width:50%;padding:{pad};vertical-align:top\">{img}<div style=\"font-weight:700;font-size:15px;line-height:1.4\">{}</div>{}{price}</td>",
-            esc(&x.item.title),
+            "<td width=\"50%\" valign=\"top\" style=\"width:50%;padding:{pad};vertical-align:top\">{img}<div style=\"font-weight:700;font-size:15px;line-height:1.4\">{title}</div>{}{price}{shop}</td>",
             if small.is_empty() { String::new() } else { format!("<div style=\"font-size:13px;line-height:1.5;color:#666\">{small}</div>") }
         )
     };
@@ -560,19 +576,28 @@ fn footer_text(inst: &MailInstance, reply: &str) -> String {
 }
 
 /// The copy as HTML paragraphs; the products mark becomes the grid.
-fn body_html(body: &str, f: &[Feature], accent: &str) -> String {
+fn body_html(body: &str, f: &[Feature], accent: &str, view: &str) -> String {
     use crate::render::esc;
     body.split("\n\n")
         .map(|b| b.trim_matches('\n'))
         .filter(|b| !b.trim().is_empty())
-        .map(|b| if b.trim() == PRODUCTS_MARK { features_html(f, accent) } else { format!("<p style=\"margin:0 0 16px\">{}</p>", esc(b).replace('\n', "<br>")) })
+        .map(|b| if b.trim() == PRODUCTS_MARK { features_html(f, accent, view) } else { format!("<p style=\"margin:0 0 16px\">{}</p>", esc(b).replace('\n', "<br>")) })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// The inbox preview line: the copy's first paragraph, cut at ~140 characters.
+/// The inbox preview line: the copy's first paragraph without a salutation line („Liebe Freunde,“ says nothing in
+/// the inbox), cut at ~140 characters.
 fn preheader(body: &str) -> String {
-    let p = body.split("\n\n").map(str::trim).find(|b| !b.is_empty() && *b != PRODUCTS_MARK).unwrap_or("").replace('\n', " ");
+    let mut paras = body.split("\n\n").map(str::trim).filter(|b| !b.is_empty() && *b != PRODUCTS_MARK);
+    let first = paras.next().unwrap_or("");
+    let (line, rest) = first.split_once('\n').unwrap_or((first, ""));
+    let p = if line.trim().ends_with(',') && line.trim().chars().count() <= 60 {
+        if rest.trim().is_empty() { paras.next().unwrap_or("") } else { rest.trim() }
+    } else {
+        first
+    };
+    let p = p.replace('\n', " ");
     if p.chars().count() <= 140 { p } else { format!("{} …", p.chars().take(140).collect::<String>().trim_end()) }
 }
 
@@ -639,12 +664,13 @@ pub fn render_for(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<(cra
     let reply = ident.reply_to.clone().unwrap_or_else(|| ident.from.clone());
     let body = place_products(&body, !d.featured.is_empty());
     let body = regex::Regex::new(r"\n[ \t]*\n(?:[ \t]*\n)*").unwrap().replace_all(&body, "\n\n").into_owned();
-    let mut text = body.replace(PRODUCTS_MARK, &features_text(&d.featured)).trim().to_string();
+    let view = inst.lang.t("Im Shop ansehen", "View in shop");
+    let mut text = body.replace(PRODUCTS_MARK, &features_text_mail(&d.featured, view)).trim().to_string();
     if let Some(b) = &inst.newsletter.button {
         text = format!("{text}\n\n{}: {}", b.label, b.url);
     }
     let text = format!("{text}\n\n{}", footer_text(inst, &reply));
-    let html = frame_html(inst, &ident, &subject, &body_html(&body, &d.featured, accent(inst)), &preheader(&body), &reply);
+    let html = frame_html(inst, &ident, &subject, &body_html(&body, &d.featured, accent(inst), view), &preheader(&body), &reply);
     let r = Rendered { subject, text, html };
     let errs = crate::render::check_rendered(&r);
     anyhow::ensure!(errs.is_empty(), "render: {}", errs.join("; "));
@@ -1606,7 +1632,7 @@ mod tests {
         let html = m.html.clone().unwrap();
         // header: the frame's own logo (not the identity's), sent inline first
         assert_eq!(m.attachments.iter().map(|a| a.content_id.as_deref()).collect::<Vec<_>>(), vec![Some("wordmark@2x.png")]);
-        let (logo_at, copy_at) = (html.find("src=\"cid:wordmark@2x.png\"").expect("logo"), html.find("neu im Laden.").unwrap());
+        let (logo_at, copy_at) = (html.find("src=\"cid:wordmark@2x.png\"").expect("logo"), html.find("<p style=\"margin:0 0 16px\">neu im Laden.</p>").unwrap());
         // footer under the copy: sender (first line bold), links, then the opt-out line with its mailto link
         let (sender_at, link_at, unsub_at) = (html.find("<b style=\"color:#222222\">Zeitwerk Home</b><br>Suarezstraße 61").expect("sender"), html.find("href=\"https://shop.example/impressum?a=1&amp;b=2\"").expect("link"), html.find("href=\"mailto:philip@zeitwerk-home.de?subject=Abmelden\"").expect("opt-out link"));
         // the subject heads the copy; the button closes it, in the accent
@@ -1615,7 +1641,7 @@ mod tests {
         assert!(html.contains("border-bottom:3px solid #9b2929") && html.contains("font-size:11px"), "{html}");
         assert!(m.text.contains("Philip\n\nZum Shop: https://shop.example/\n\n—\n\n"), "{}", m.text);
         // blank lines with spaces still part paragraphs; the first one is the inbox preview line
-        assert!(html.contains("<p style=\"margin:0 0 16px\">Liebe Freunde,</p>") && html.contains(">Liebe Freunde,</div>"), "{html}");
+        assert!(html.contains("<p style=\"margin:0 0 16px\">Liebe Freunde,</p>") && html.contains(">neu im Laden.</div>"), "{html}");
         // the text part carries the same footer
         let tail = m.text.split("\n\n—\n\n").nth(1).expect("footer");
         assert_eq!(tail, "Zeitwerk Home\nSuarezstraße 61 · 14057 Berlin\n\nImpressum: https://shop.example/impressum?a=1&b=2\n\nSie erhalten diesen Newsletter, weil Sie sich bei uns angemeldet oder bei uns gekauft haben. Abmelden: antworten Sie einfach mit „Abmelden“ an philip@zeitwerk-home.de.");
@@ -2029,5 +2055,25 @@ mod tests {
         assert_eq!(provider_limit(&e("daily_search_quota_exceeded")), Some(Limit::Rate));
         assert_eq!(provider_limit("HTTP 429: too many"), Some(Limit::Rate));
         assert_eq!(provider_limit("HTTP 422: {\"name\":\"daily_quota_exceeded\"}"), None);
+    }
+
+    #[test]
+    fn links_verify_and_render() {
+        let mk = |id: i64, url: Option<&str>| Feature { item: crate::FeaturedItem { id, title: format!("Stuhl {id}"), code: format!("AD-{id}"), ..Default::default() }, jpeg: None, url: url.map(str::to_string) };
+        let mut f = vec![mk(1, Some("https://shop/ok")), mk(2, Some("https://shop/gone")), mk(3, Some("https://shop/err")), mk(4, None)];
+        let notes = verify_links_with(&mut f, |u| match u {
+            "https://shop/ok" => Ok(200),
+            "https://shop/gone" => Ok(404),
+            _ => Err("timeout".into()),
+        });
+        assert_eq!(f.iter().map(|x| x.url.is_some()).collect::<Vec<_>>(), vec![true, false, true, false]);
+        assert_eq!((notes.len(), notes[0]["dropped"].as_bool(), notes[1]["unchecked"].as_bool()), (2, Some(true), Some(true)));
+        let html = features_html(&f[..2], "#a00", "Im Shop ansehen");
+        assert!(html.contains("<a href=\"https://shop/ok\" style=\"color:#111111;text-decoration:none\">Stuhl 1</a>") && html.contains(">Im Shop ansehen</a>"), "{html}");
+        assert!(!html.contains("https://shop/gone"), "{html}");
+        assert!(features_text_mail(&f[..1], "Im Shop ansehen").ends_with("Im Shop ansehen: https://shop/ok"));
+        assert_eq!(preheader("Liebe Freunde,\n\nneu im Laden."), "neu im Laden.");
+        assert_eq!(preheader("Liebe Freunde,\nneu im Laden."), "neu im Laden.");
+        assert_eq!(preheader("Neu im Laden, sehr schön."), "Neu im Laden, sehr schön.");
     }
 }
