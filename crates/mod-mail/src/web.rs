@@ -25,10 +25,11 @@
 //!   {to, variant?} · GET /followup/templates?name= · POST /followup/templates/{name} · GET /followup/preview
 //!   · POST /followup/repair
 //! (feature overview) GET /overview
-//! (feature newsletter) GET /newsletter · GET|POST /newsletter/template · POST /newsletter/generate {brief}
-//!   · GET /newsletter/writer · POST /newsletter/preview {subject?, text} · POST /newsletter/subject {subject}
-//!   · POST /newsletter/check {subject, text, identity?} → digest · POST /newsletter/test {to, subject, text}
-//!   · POST /newsletter/send {subject, text, identity?, digest} (real send to the list, detached)
+//! (feature newsletter) GET /newsletter · GET|POST /newsletter/template · POST /newsletter/generate {brief, agent?,
+//!   featured?} · GET /newsletter/writer · POST /newsletter/writer/stop · POST /newsletter/preview {subject?, text,
+//!   featured?} · POST /newsletter/subject {subject} · GET /newsletter/featured/search?q= · POST /newsletter/featured
+//!   {ids} · POST /newsletter/check {subject, text, identity?, featured?} → digest · POST /newsletter/test {to, subject,
+//!   text, featured?} · POST /newsletter/send {subject, text, identity?, featured?, digest} (real send, detached)
 //!   · GET /newsletter/status · POST /newsletter/stop · POST /newsletter/unsub {email, remove?, note?}
 
 use crate::followup::{self, RunReq};
@@ -607,6 +608,11 @@ async fn nl_template_save(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     blocking(move || st.host.db.write(|c| newsletter::save_template(c, &text))).await.map(Json)
 }
 
+/// `featured` of a request body: the picked item ids, in grid order.
+fn featured_arg(data: &Value) -> Vec<i64> {
+    data["featured"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
+}
+
 async fn nl_generate(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
     let data = json_body(&h, &body)?;
@@ -617,16 +623,21 @@ async fn nl_generate(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     if brief.chars().count() > newsletter::MAX_BRIEF {
         return Err(bad(StatusCode::PAYLOAD_TOO_LARGE, format!("brief too large (> {} characters)", newsletter::MAX_BRIEF)));
     }
+    let agent = data["agent"].as_str().unwrap_or("").to_string();
+    newsletter::agent(&agent).map_err(|e| bad(StatusCode::BAD_REQUEST, e.to_string()))?;
     if s.inst.newsletter.writer.is_none() {
         return Err(bad(StatusCode::CONFLICT, s.inst.lang.t("kein Newsletter-Schreiber für diese Instanz konfiguriert", "no newsletter writer is configured for this instance")));
     }
     if newsletter::writer_status(&s.host.data)["state"] == "running" {
         return Err(bad(StatusCode::CONFLICT, s.inst.lang.t("der Schreiber läuft bereits", "the writer is already running")));
     }
+    let ids = featured_arg(&data);
+    let st = s.clone();
+    let items = blocking(move || st.host.db.read(|c| newsletter::featured_items(c, &st.inst, &ids))).await?;
     // detached: the page polls /newsletter/writer (minute-scale run, 900 s cap)
     let st = s.clone();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = newsletter::run_writer(&st.inst, &st.host.data, &brief, newsletter::WRITER_TIMEOUT) {
+        if let Err(e) = newsletter::run_writer(&st.inst, &st.host.data, &brief, &items, &agent, newsletter::WRITER_TIMEOUT) {
             tracing::warn!("mail: newsletter writer: {e:#}");
         }
     });
@@ -641,9 +652,43 @@ async fn nl_writer(State(s): State<St>) -> R {
     Ok(Json(v))
 }
 
-fn nl_draft(data: &Value) -> newsletter::Draft {
+/// Stop the running writer (its whole process group); the status then reads `stopped`.
+async fn nl_writer_stop(State(s): State<St>) -> R {
+    nl_on(&s)?;
+    Ok(Json(json!({"ok": true, "stopping": newsletter::request_writer_stop(&s.host.data)})))
+}
+
+/// Items for the picker (the host's search; empty `q` = the newest).
+async fn nl_featured_search(State(s): State<St>, Query(q): Query<BTreeMap<String, String>>) -> R {
+    nl_on(&s)?;
+    let Some(src) = s.inst.featured_source.clone() else { return Err(bad(StatusCode::NOT_FOUND, "no featured items on this instance")) };
+    let term = q.get("q").cloned().unwrap_or_default();
+    let st = s.clone();
+    let items = blocking(move || st.host.db.read(|c| src.search(c, term.trim(), 40))).await?;
+    Ok(Json(json!({"ok": true, "items": items})))
+}
+
+/// Save the pick `{ids}` (grid order); answers the picked items.
+async fn nl_featured_save(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
+    nl_on(&s)?;
+    let ids = featured_arg(&json_body(&h, &body)?);
+    let st = s.clone();
+    let items = blocking(move || {
+        let items = st.host.db.read(|c| newsletter::featured_items(c, &st.inst, &ids))?;
+        st.host.db.write(|c| newsletter::save_featured(c, &items.iter().map(|i| i.id).collect::<Vec<_>>()))?;
+        Ok(items)
+    })
+    .await?;
+    Ok(Json(json!({"ok": true, "items": items})))
+}
+
+/// The draft of a request body, its featured items loaded with their pictures.
+async fn nl_draft(s: &St, data: &Value) -> Result<newsletter::Draft, ApiError> {
     let g = |k: &str| data[k].as_str().unwrap_or("").to_string();
-    newsletter::Draft { subject: g("subject"), text: g("text"), identity: data["identity"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()) }
+    let ids = featured_arg(data);
+    let st = s.clone();
+    let featured = blocking(move || st.host.db.read(|c| newsletter::load_features(c, &st.inst, &st.host.data, &ids))).await?;
+    Ok(newsletter::Draft { subject: g("subject"), text: g("text"), identity: data["identity"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()), featured })
 }
 
 fn nl_code(e: ApiError) -> ApiError {
@@ -658,7 +703,7 @@ fn nl_code(e: ApiError) -> ApiError {
 
 async fn nl_preview(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
-    let d = nl_draft(&json_body(&h, &body)?);
+    let d = nl_draft(&s, &json_body(&h, &body)?).await?;
     let st = s.clone();
     blocking(move || st.host.db.read(|c| newsletter::preview(c, &st.inst, &d))).await.map(Json)
 }
@@ -675,7 +720,7 @@ async fn nl_subject_save(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
 /// The confirmation step: recipient count, exclusions, rendered mail and the digest the send must carry.
 async fn nl_check(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
-    let d = nl_draft(&json_body(&h, &body)?);
+    let d = nl_draft(&s, &json_body(&h, &body)?).await?;
     let st = s.clone();
     let mut v = blocking(move || st.host.db.read(|c| newsletter::check(c, &st.inst, &d))).await?;
     v["send_enabled"] = json!(s.inst.send_enabled());
@@ -685,7 +730,7 @@ async fn nl_check(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
 async fn nl_test(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
     let data = json_body(&h, &body)?;
-    let d = nl_draft(&data);
+    let d = nl_draft(&s, &data).await?;
     let to = data["to"].as_str().unwrap_or("").to_string();
     let st = s.clone();
     blocking(move || newsletter::send_test(&st.host.db, &st.inst, st.transport.as_ref(), &d, &to)).await.map(Json).map_err(nl_code)
@@ -695,7 +740,7 @@ async fn nl_test(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
 async fn nl_send(State(s): State<St>, Extension(u): Extension<User>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
     let data = json_body(&h, &body)?;
-    let d = nl_draft(&data);
+    let d = nl_draft(&s, &data).await?;
     let digest = data["digest"].as_str().unwrap_or("").to_string();
     let st = s.clone();
     let (d2, g2) = (d.clone(), digest.clone());
@@ -790,6 +835,9 @@ pub fn router(st: St) -> Router {
         .route("/newsletter/template", get(nl_template).post(nl_template_save))
         .route("/newsletter/generate", post(nl_generate))
         .route("/newsletter/writer", get(nl_writer))
+        .route("/newsletter/writer/stop", post(nl_writer_stop))
+        .route("/newsletter/featured", post(nl_featured_save))
+        .route("/newsletter/featured/search", get(nl_featured_search))
         .route("/newsletter/preview", post(nl_preview))
         .route("/newsletter/subject", post(nl_subject_save))
         .route("/newsletter/check", post(nl_check))
