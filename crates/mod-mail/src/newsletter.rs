@@ -1,11 +1,12 @@
-//! Newsletter (both instances): subscriber counts from a Mailchimp export folder (instance config; TriebWerk
-//! has none → empty list), the writer (spawns an external generator, e.g. `/generate-newsletter` via headless
-//! Claude), the one saved template, and "Send" = a LOCAL log entry only — the old tool never had a newsletter
-//! transport, so nothing leaves the machine and the open rate is always 0 %.
+//! Newsletter (both instances): the recipient list (host list, else a Mailchimp export folder), the writer, the one
+//! saved template, the featured items (host picker → 2-column picture grid in the mail) and the real send with
+//! digest, ledger and opt-out footer.
 //!
 //! Writer contract (module-contract way): the status file `<data>/mail/newsletter-writer.json` is written
-//! `running` BEFORE the spawn; the child gets the brief on stdin, its stdout is the draft; API keys
-//! (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`) are stripped so the run bills the subscription; hard cap 900 s.
+//! `running` (agent, pid) BEFORE the draft can arrive; the brief carries the featured items as facts; the agent is
+//! one of [`AGENTS`] (Claude Sonnet / Opus via `claude -p`, Qwen via Hermes); API keys (`ANTHROPIC_API_KEY`,
+//! `ANTHROPIC_AUTH_TOKEN`) are stripped so the run bills the subscription; Stop and the hard cap (900 s) end the
+//! whole process group; a failed run reports the agent's own last line (stderr, else stdout).
 
 use crate::render::Rendered;
 use crate::store;
@@ -240,6 +241,11 @@ pub fn overview(c: &Connection, inst: &MailInstance, data: &Path) -> Result<Valu
     v["template"] = template(c)?;
     v["writer_configured"] = json!(inst.newsletter.writer.is_some());
     v["writer"] = writer_status(data);
+    v["agents"] = json!(AGENTS.iter().map(|a| a.key).collect::<Vec<_>>());
+    v["featured"] = match &inst.featured_source {
+        Some(src) => json!({"label": src.label(), "max": MAX_FEATURED, "items": featured_items(c, inst, &featured_ids(c)?)?}),
+        None => Value::Null,
+    };
     v["run"] = store::run_status(c, KIND)?;
     v["sends_mail"] = json!(true);
     v["identities"] = json!(inst.identity_keys());
@@ -327,12 +333,143 @@ pub fn unsubscribe(db: &Db, inst: &MailInstance, email: &str, remove: bool, acto
     Ok(v)
 }
 
-/// One newsletter as the operator wrote it.
+/// One newsletter as the operator wrote it, with its featured items already loaded ([`load_features`]).
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
     pub subject: String,
     pub text: String,
     pub identity: Option<String>,
+    pub featured: Vec<Feature>,
+}
+
+// ── featured items: the picker's picks, shown as a 2-column picture grid ────────────────────────────
+
+/// `mail_setting` key of the picked items (a JSON id list in grid order).
+pub const FEATURED_KEY: &str = "newsletter_featured";
+/// Most items one newsletter features (the usual pick is 4: a 2 × 2 grid).
+pub const MAX_FEATURED: usize = 8;
+/// The line a writer (or the operator) puts where the grid goes; without one the grid follows the text.
+pub const PRODUCTS_LINE: &str = "{products}";
+/// The grid's place while the template renders (no braces: survives token substitution).
+const PRODUCTS_MARK: &str = "@@MAIL-PRODUCTS@@";
+/// Thumbnail width the pictures are sent at (the kernel's large thumbnail).
+const FEATURE_PX: u32 = 640;
+
+/// One featured item ready to render: the host's item and its picture (JPEG, sent inline as `cid:`[`Feature::cid`]).
+#[derive(Debug, Clone, Default)]
+pub struct Feature {
+    pub item: crate::FeaturedItem,
+    pub jpeg: Option<Vec<u8>>,
+}
+impl Feature {
+    pub fn cid(&self) -> String {
+        format!("feat-{}.jpg", self.item.id)
+    }
+    /// `code` and the detail lines, empty ones left out.
+    fn small(&self) -> Vec<&str> {
+        std::iter::once(self.item.code.as_str()).chain(self.item.lines.iter().map(String::as_str)).map(str::trim).filter(|s| !s.is_empty()).collect()
+    }
+}
+
+/// The saved pick.
+pub fn featured_ids(c: &Connection) -> Result<Vec<i64>> {
+    Ok(store::setting_get(c, FEATURED_KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
+/// Save the pick (order = grid order).
+pub fn save_featured(c: &Connection, ids: &[i64]) -> Result<()> {
+    anyhow::ensure!(ids.len() <= MAX_FEATURED, "at most {MAX_FEATURED} items");
+    store::setting_set(c, FEATURED_KEY, &serde_json::to_string(ids)?)
+}
+
+/// The host's items for `ids` (order kept, repeats dropped); none without a featured source.
+pub fn featured_items(c: &Connection, inst: &MailInstance, ids: &[i64]) -> Result<Vec<crate::FeaturedItem>> {
+    let Some(src) = &inst.featured_source else { return Ok(vec![]) };
+    anyhow::ensure!(ids.len() <= MAX_FEATURED, "at most {MAX_FEATURED} items");
+    let mut seen = std::collections::HashSet::new();
+    let ids: Vec<i64> = ids.iter().copied().filter(|i| seen.insert(*i)).collect();
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    src.items(c, &ids)
+}
+
+/// [`featured_items`] with each item's 640 px thumbnail from the kernel file store under `data`.
+pub fn load_features(c: &Connection, inst: &MailInstance, data: &Path, ids: &[i64]) -> Result<Vec<Feature>> {
+    let files = tower_files::Store::new(data);
+    Ok(featured_items(c, inst, ids)?
+        .into_iter()
+        .map(|item| {
+            let jpeg = item
+                .image
+                .as_deref()
+                .and_then(|n| n.split_once('.'))
+                .filter(|(sha, _)| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+                .and_then(|(sha, _)| std::fs::read(files.thumb_path(sha, FEATURE_PX)).ok());
+            Feature { item, jpeg }
+        })
+        .collect())
+}
+
+/// The body with the grid's place marked: the first `{products}` line (any further one is dropped), else after the
+/// text. Without featured items every `{products}` line is dropped.
+fn place_products(body: &str, any: bool) -> String {
+    let mut placed = false;
+    let mut out: Vec<&str> = vec![];
+    for l in body.lines() {
+        if l.trim() == PRODUCTS_LINE {
+            if any && !placed {
+                out.extend(["", PRODUCTS_MARK, ""]);
+                placed = true;
+            }
+            continue;
+        }
+        out.push(l);
+    }
+    let s = out.join("\n");
+    if any && !placed { format!("{}\n\n{PRODUCTS_MARK}", s.trim_end()) } else { s }
+}
+
+/// The grid as text: per item the title, then `code` and each detail on its own line.
+fn features_text(f: &[Feature]) -> String {
+    f.iter().map(|x| std::iter::once(x.item.title.as_str()).chain(x.small()).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\n\n")
+}
+
+/// The grid as HTML: two cells per row, picture over title over small print (table layout: mail clients).
+fn features_html(f: &[Feature]) -> String {
+    use crate::render::esc;
+    let cell = |x: &Feature| {
+        let img = if x.jpeg.is_some() {
+            format!("<img src=\"cid:{}\" alt=\"{}\" width=\"290\" style=\"display:block;width:100%;max-width:290px;height:auto;border:0;margin:0 0 8px\">", x.cid(), esc(&x.item.title))
+        } else {
+            String::new()
+        };
+        let small = x.small().iter().map(|s| esc(s)).collect::<Vec<_>>().join("<br>");
+        format!(
+            "<td width=\"50%\" valign=\"top\" style=\"width:50%;padding:0 12px 20px 0;vertical-align:top\">{img}<div style=\"font-weight:600\">{}</div>{}</td>",
+            esc(&x.item.title),
+            if small.is_empty() { String::new() } else { format!("<div style=\"font-size:13px;line-height:1.45;color:#666\">{small}</div>") }
+        )
+    };
+    let rows: String = f.chunks(2).map(|p| format!("<tr>{}{}</tr>", cell(&p[0]), p.get(1).map(cell).unwrap_or_else(|| "<td width=\"50%\"></td>".into()))).collect();
+    format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;margin:10px 0 4px\">{rows}</table>")
+}
+
+/// Swap the marked place for the grid (its own paragraph when the template keeps blank lines around `{body}`).
+fn splice_products(mut r: Rendered, f: &[Feature]) -> Rendered {
+    if f.is_empty() {
+        return r;
+    }
+    let grid = features_html(f);
+    r.text = r.text.replace(PRODUCTS_MARK, &features_text(f));
+    r.html = r.html.replace(&format!("<p>{PRODUCTS_MARK}</p>"), &grid).replace(PRODUCTS_MARK, &grid);
+    r
+}
+
+/// The inline parts of one newsletter: the identity's logo, then one picture per featured item.
+fn inline_parts(ident: &crate::Identity, d: &Draft) -> Vec<crate::OutAttachment> {
+    let feats = d.featured.iter().filter_map(|f| f.jpeg.as_ref().map(|b| crate::OutAttachment { filename: f.cid(), content: b.clone(), content_id: Some(f.cid()) }));
+    crate::send::logo_part(ident).into_iter().chain(feats).collect()
 }
 
 fn sha(s: &str) -> String {
@@ -351,9 +488,10 @@ fn clean_draft_parts(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<(
     Ok((ident, subject, body))
 }
 
-/// The content key: identity + subject + body. The ledger ref of a campaign is `nl-<key[..16]>`.
-pub fn content_key(ident: &str, subject: &str, body: &str) -> String {
-    sha(&json!({"identity": ident, "subject": subject, "body": body}).to_string())[..16].to_string()
+/// The content key: identity + subject + body (with the featured items' text). The ledger ref of a campaign is
+/// `nl-<key[..16]>`, so another pick is another newsletter.
+pub fn content_key(ident: &str, subject: &str, body: &str, featured: &[Feature]) -> String {
+    sha(&json!({"identity": ident, "subject": subject, "body": body, "featured": features_text(featured)}).to_string())[..16].to_string()
 }
 
 /// The opt-out footer (text) — every newsletter carries it (UWG §7 (3) Nr. 4: the reader must be told he can
@@ -379,13 +517,13 @@ pub fn render_for(c: &Connection, inst: &MailInstance, d: &Draft, to: &str, name
     let b_src = format!("{}\n\n{{nl_footer}}", b_src.trim_end());
     let mut ph = std::collections::BTreeMap::new();
     ph.insert("subject".to_string(), subject);
-    ph.insert("body".to_string(), body);
+    ph.insert("body".to_string(), place_products(&body, !d.featured.is_empty()));
     ph.insert("nl_footer".to_string(), footer(inst, &reply));
     let nm = (!name.trim().is_empty()).then_some(name);
     let r = crate::render::render_parts(&s_src, &b_src, nm, to, &ph, &ident)?;
     let errs = crate::render::check_rendered(&r);
     anyhow::ensure!(errs.is_empty(), "render: {}", errs.join("; "));
-    Ok((ident.clone(), r))
+    Ok((ident.clone(), splice_products(r, &d.featured)))
 }
 
 /// `List-Unsubscribe` (mailto) for one mail.
@@ -398,7 +536,7 @@ pub fn unsub_headers(inst: &MailInstance, ident: &crate::Identity) -> Vec<(Strin
     vec![("List-Unsubscribe".into(), format!("<mailto:{reply}?subject={word}>"))]
 }
 
-fn out_mail(inst: &MailInstance, ident: &crate::Identity, to: &str, r: &Rendered) -> OutMail {
+fn out_mail(inst: &MailInstance, ident: &crate::Identity, d: &Draft, to: &str, r: &Rendered) -> OutMail {
     OutMail {
         from: ident.from.clone(),
         to: to.to_string(),
@@ -406,7 +544,7 @@ fn out_mail(inst: &MailInstance, ident: &crate::Identity, to: &str, r: &Rendered
         subject: r.subject.clone(),
         text: r.text.clone(),
         html: Some(r.html.clone()),
-        attachments: crate::send::logo_part(ident).into_iter().collect(),
+        attachments: inline_parts(ident, d),
         headers: unsub_headers(inst, ident),
         ..Default::default()
     }
@@ -418,7 +556,7 @@ pub fn check(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<Value> {
     let (ident, subject, body) = clean_draft_parts(c, inst, d)?;
     let rl = recipients(c, inst)?;
     anyhow::ensure!(rl.list.len() <= MAX_RECIPIENTS, "recipient list too large ({} > {MAX_RECIPIENTS})", rl.list.len());
-    let key = content_key(&ident.key, &subject, &body);
+    let key = content_key(&ident.key, &subject, &body, &d.featured);
     let (_, sample) = render_for(c, inst, d, "vorschau@example.com", "")?;
     let addrs: Vec<&str> = rl.list.iter().map(|(e, _)| e.as_str()).collect();
     let digest = sha(&json!({"key": key, "identity": ident.key, "from": ident.from, "text": sample.text, "subject": sample.subject, "to": addrs}).to_string());
@@ -440,7 +578,7 @@ pub fn send_test(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: &Dr
     anyhow::ensure!(crate::render::valid_addr(&to), "invalid test address: {to:?}");
     crate::send::require_send_enabled(inst)?;
     let (ident, r) = db.read(|c| render_for(c, inst, d, &to, ""))?;
-    let mut mail = out_mail(inst, &ident, &to, &r);
+    let mut mail = out_mail(inst, &ident, d, &to, &r);
     mail.subject = format!("[TEST] {}", r.subject);
     db.write(|c| store::setting_set(c, "newsletter_test_to", &to))?;
     match transport.send(&mail) {
@@ -528,7 +666,7 @@ fn campaign_inner(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: &D
             std::thread::sleep(pace);
         }
         first = false;
-        match transport.send(&out_mail(inst, &ident, to, &r)) {
+        match transport.send(&out_mail(inst, &ident, d, to, &r)) {
             Ok(rid) => {
                 db.write(|c| store::ledger_sent(c, claim, &rid))?;
                 sent += 1;
@@ -586,33 +724,62 @@ fn write_status(data: &Path, v: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The writer's status file (`{state: idle|running|done|error, …}`); a `running` older than the cap reads as error.
+/// The writer's status file (`{state: idle|running|done|error|stopped, agent, …}`); a `running` older than the cap
+/// reads as error.
 pub fn writer_status(data: &Path) -> Value {
     let v: Value = std::fs::read(status_path(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({"state": "idle"}));
-    if v["state"] == "running" {
-        let started = v["started_epoch"].as_u64().unwrap_or(0);
-        let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        if now_s.saturating_sub(started) > WRITER_TIMEOUT.as_secs() + 60 {
-            let mut x = v.clone();
-            x["state"] = json!("error");
-            x["error"] = json!("writer did not finish (stale running status)");
-            return x;
-        }
+    // a run this process does not hold outlived its process: the server restarted mid-run (the service's cgroup went)
+    if v["state"] == "running" && !writers().contains_key(&status_path(data)) {
+        let mut x = v.clone();
+        x["state"] = json!("error");
+        x["error"] = json!("the writer ended with a server restart");
+        return x;
     }
     v
 }
 
-/// The `claude` binary for a skill writer: `CLAUDE_BIN`, else `~/.local/bin/claude` (Arch install), else PATH.
-pub fn claude_bin() -> String {
-    if let Some(b) = std::env::var_os("CLAUDE_BIN").filter(|b| !b.is_empty()) {
+fn epoch_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// One writer lane: the three headless agents the Tower runs, keyed like zwerk's Enrich lane. `model` = the Claude
+/// model id (`claude -p`); `None` = Hermes, the local Qwen behind tw-gate.
+pub struct Agent {
+    pub key: &'static str,
+    pub model: Option<&'static str>,
+}
+pub const AGENTS: &[Agent] = &[Agent { key: "sonnet", model: Some("claude-sonnet-5-5") }, Agent { key: "opus", model: Some("claude-opus-5-5") }, Agent { key: "qwen", model: None }];
+pub const DEFAULT_AGENT: &str = "sonnet";
+
+/// The agent for `key` (empty = [`DEFAULT_AGENT`]); an unknown key is an error.
+pub fn agent(key: &str) -> Result<&'static Agent> {
+    let k = if key.trim().is_empty() { DEFAULT_AGENT } else { key.trim() };
+    AGENTS.iter().find(|a| a.key == k).ok_or_else(|| anyhow!("unknown writer agent {k:?} (known: {})", AGENTS.iter().map(|a| a.key).collect::<Vec<_>>().join(", ")))
+}
+
+/// A tool binary: `<env>` if set, else `~/.local/bin/<name>` (Arch install), else PATH.
+fn local_bin(env: &str, name: &str) -> String {
+    if let Some(b) = std::env::var_os(env).filter(|b| !b.is_empty()) {
         return b.to_string_lossy().into();
     }
-    let local = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin/claude"));
-    match local {
+    match std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin").join(name)) {
         Some(p) if p.is_file() => p.display().to_string(),
-        _ => "claude".into(),
+        _ => name.into(),
     }
 }
+
+/// The `claude` binary for a skill writer: `CLAUDE_BIN`, else `~/.local/bin/claude`, else PATH.
+pub fn claude_bin() -> String {
+    local_bin("CLAUDE_BIN", "claude")
+}
+
+/// The `hermes` binary for the Qwen lane: `HERMES_BIN`, else `~/.local/bin/hermes`, else PATH.
+pub fn hermes_bin() -> String {
+    local_bin("HERMES_BIN", "hermes")
+}
+
+/// Env names a Hermes child must not inherit (they would bind it to the server's own Hermes session).
+const HERMES_ENV: &[&str] = &["HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_PROFILE", "HERMES_HOME"];
 
 /// The prompt for a skill writer (verbatim intent of `nl_generate.build_prompt`).
 pub fn skill_prompt(skill: &Path, brief: &str) -> String {
@@ -623,32 +790,76 @@ pub fn skill_prompt(skill: &Path, brief: &str) -> String {
     )
 }
 
-/// The child process + its stdin for a writer spec. A `.md` spec is a Claude Code skill: `claude -p
-/// --dangerously-skip-permissions`, the prompt on stdin, run where the skill's `.claude` tree lives. Anything
-/// else is `<program> [args…]` with the brief on stdin. Both strip the API keys.
-pub fn writer_command(spec: &str, brief: &str) -> Result<(Command, String)> {
+/// The brief as the writer gets it: the operator's words, then the featured items as facts it may use, with the
+/// rule for the grid's place (the `{products}` line).
+pub fn writer_brief(inst: &MailInstance, brief: &str, items: &[crate::FeaturedItem]) -> String {
+    if items.is_empty() {
+        return brief.trim().to_string();
+    }
+    let head = inst.lang.t(
+        "PRODUKTE IM NEWSLETTER\nDiese Produkte erscheinen im Newsletter als Raster mit Bild, Name und Eckdaten. Setze die Zeile {products} allein an die Stelle im Text, an der das Raster stehen soll; ohne diese Zeile steht es unter dem Text. Nenne über diese Produkte nur Fakten, die hier stehen.",
+        "PRODUCTS IN THE NEWSLETTER\nThese products appear in the newsletter as a grid with picture, name and key facts. Put the line {products} on its own where the grid belongs; without that line it follows the text. State only facts about them that are listed here.",
+    );
+    let list: Vec<String> = items.iter().map(|i| format!("- {}", std::iter::once(i.title.as_str()).chain(std::iter::once(i.code.as_str())).chain(i.lines.iter().map(String::as_str)).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · "))).collect();
+    format!("{}\n\n{head}\n{}", brief.trim(), list.join("\n"))
+}
+
+/// One writer process: the command, its stdin, and (Hermes) the file the agent writes the draft into.
+pub struct WriterRun {
+    pub cmd: Command,
+    pub input: String,
+    pub out_file: Option<PathBuf>,
+}
+
+/// The writer process for a spec and an agent. A `.md` spec is a Claude Code skill, run where the skill's `.claude`
+/// tree lives: a Claude agent is `claude -p --dangerously-skip-permissions --model <id>` with the prompt on stdin;
+/// the Qwen agent is a one-shot Hermes chat with the prompt in `<dir>/prompt.txt` that writes the draft to
+/// `<dir>/draft.txt` (stdout is the fallback). Anything else is `<program> [args…]` with the brief on stdin and the
+/// agent key in `MAIL_WRITER_AGENT`. Every child loses the API keys and runs in its own process group (Stop and the
+/// time cap end its children too).
+pub fn writer_command(spec: &str, brief: &str, agent: &Agent, dir: &Path) -> Result<WriterRun> {
     let spec = spec.trim();
-    let (mut cmd, input) = if spec.ends_with(".md") {
+    let mut run = if spec.ends_with(".md") {
         let skill = PathBuf::from(spec);
         anyhow::ensure!(skill.is_file(), "newsletter skill not found: {spec}");
-        let mut c = Command::new(claude_bin());
-        c.args(["-p", "--dangerously-skip-permissions"]);
+        let prompt = skill_prompt(&skill, brief);
+        let mut run = match agent.model {
+            Some(model) => {
+                let mut c = Command::new(claude_bin());
+                c.args(["-p", "--dangerously-skip-permissions", "--model", model]);
+                WriterRun { cmd: c, input: prompt, out_file: None }
+            }
+            None => {
+                std::fs::create_dir_all(dir)?;
+                let (q, out) = (dir.join("prompt.txt"), dir.join("draft.txt"));
+                let _ = std::fs::remove_file(&out);
+                std::fs::write(&q, format!("{prompt}\nWrite the finished newsletter text, exactly as you would return it, into the file {} (UTF-8, overwrite it), then reply DONE.\n", out.display()))?;
+                let mut c = Command::new(hermes_bin());
+                c.args(["-p", "default", "chat", "--query-file"]).arg(&q).args(["--oneshot", "-Q", "-t", "file,terminal", "--yolo", "--max-turns", "60"]);
+                for k in HERMES_ENV {
+                    c.env_remove(k);
+                }
+                WriterRun { cmd: c, input: String::new(), out_file: Some(out) }
+            }
+        };
         if let Some(root) = skill.ancestors().find(|a| a.join(".claude").is_dir()) {
-            c.current_dir(root);
+            run.cmd.current_dir(root);
         }
-        (c, skill_prompt(&skill, brief))
+        run
     } else {
         let mut parts = spec.split_whitespace();
         let prog = parts.next().ok_or_else(|| anyhow!("writer command is empty"))?;
         let mut c = Command::new(prog);
-        c.args(parts);
-        (c, brief.to_string())
+        c.args(parts).env("MAIL_WRITER_AGENT", agent.key);
+        WriterRun { cmd: c, input: brief.to_string(), out_file: None }
     };
     for k in STRIPPED_ENV {
-        cmd.env_remove(k);
+        run.cmd.env_remove(k);
     }
-    cmd.env("PYTHONIOENCODING", "utf-8");
-    Ok((cmd, input))
+    run.cmd.env("PYTHONIOENCODING", "utf-8");
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut run.cmd, 0);
+    Ok(run)
 }
 
 /// Strip a wrapping markdown fence (as `nl_generate.clean`).
@@ -667,30 +878,82 @@ pub fn clean_draft(t: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// Run the writer to completion (blocking): status `running` BEFORE the spawn, then `done` (with the draft) or
-/// `error`. Killed at `timeout`.
-pub fn run_writer(inst: &MailInstance, data: &Path, brief: &str, timeout: Duration) -> Result<Value> {
+/// The writers this process runs, by status file; `true` = Stop was asked. Keyed by data dir, so runs of two hosts
+/// (or two tests) never stop or vouch for each other.
+static WRITERS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, bool>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn writers() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<PathBuf, bool>> {
+    WRITERS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A run's entry in [`WRITERS`], removed when the run returns — after its last status write.
+struct LiveWriter(PathBuf);
+
+impl Drop for LiveWriter {
+    fn drop(&mut self) {
+        writers().remove(&self.0);
+    }
+}
+
+/// Stop the running writer (the running one ends its process group at its next poll). `false` = none is running.
+pub fn request_writer_stop(data: &Path) -> bool {
+    writers().get_mut(&status_path(data)).map(|stop| *stop = true).is_some()
+}
+
+/// End a writer and every process it started (its own group), then reap it.
+fn end_writer(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    let _ = Command::new("kill").args(["-TERM", "--", &format!("-{}", child.id())]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Why a writer gave no draft: its last stderr line, else its last stdout line (`claude -p` prints a failed login
+/// there), else the exit code.
+fn writer_error(code: Option<i32>, err: &str, out: &str) -> String {
+    let last = |s: &str| s.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(str::to_string);
+    last(err).or_else(|| last(out)).unwrap_or_else(|| format!("writer exited {} with no output", code.unwrap_or(-1)))
+}
+
+/// Run the writer to completion (blocking): status `running` (with the agent and the process id) BEFORE the draft
+/// can arrive, then `done` (with the draft), `error` or `stopped` — each with the run's start, so a page tells this
+/// run's end from an earlier one. Ended at `timeout` or on Stop.
+pub fn run_writer(inst: &MailInstance, data: &Path, brief: &str, items: &[crate::FeaturedItem], agent_key: &str, timeout: Duration) -> Result<Value> {
     let brief = clean_text(brief, MAX_BRIEF, "brief")?;
     let Some(spec) = inst.newsletter.writer.clone() else {
         bail!("{}", inst.lang.t("kein Newsletter-Schreiber für diese Instanz konfiguriert", "no newsletter writer is configured for this instance"));
     };
-    if writer_status(data)["state"] == "running" {
-        bail!("{}", inst.lang.t("der Schreiber läuft bereits", "the writer is already running"));
-    }
-    let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    write_status(data, &json!({"state": "running", "started_at": now(), "started_epoch": epoch, "brief_chars": brief.chars().count()}))?;
-    let finish = |v: Value| -> Result<Value> {
+    let agent = agent(agent_key)?;
+    let key = status_path(data);
+    let _live = {
+        let mut w = writers();
+        if w.contains_key(&key) {
+            bail!("{}", inst.lang.t("der Schreiber läuft bereits", "the writer is already running"));
+        }
+        w.insert(key.clone(), false);
+        LiveWriter(key.clone())
+    };
+    let mut st = json!({"state": "running", "agent": agent.key, "started_at": now(), "started_epoch": epoch_s(), "brief_chars": brief.chars().count(), "featured": items.len()});
+    write_status(data, &st)?;
+    let (started_at, started_epoch) = (st["started_at"].clone(), st["started_epoch"].clone());
+    let end = |mut v: Value| -> Result<Value> {
+        v["agent"] = json!(agent.key);
+        v["started_at"] = started_at.clone();
+        v["started_epoch"] = started_epoch.clone();
+        v["finished_at"] = json!(now());
         write_status(data, &v)?;
         Ok(v)
     };
-    let (mut cmd, input) = match writer_command(&spec, &brief) {
-        Ok(c) => c,
-        Err(e) => return finish(json!({"state": "error", "error": e.to_string(), "finished_at": now()})),
+    let WriterRun { mut cmd, input, out_file } = match writer_command(&spec, &writer_brief(inst, &brief, items), agent, &data.join("mail").join("writer")) {
+        Ok(r) => r,
+        Err(e) => return end(json!({"state": "error", "error": e.to_string()})),
     };
     let mut child = match cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
-        Err(e) => return finish(json!({"state": "error", "error": format!("could not start the writer: {e}"), "finished_at": now()})),
+        Err(e) => return end(json!({"state": "error", "error": format!("could not start the writer: {e}")})),
     };
+    st["pid"] = json!(child.id());
+    write_status(data, &st)?;
     if let Some(mut si) = child.stdin.take() {
         let _ = si.write_all(input.as_bytes());
     }
@@ -709,38 +972,53 @@ pub fn run_writer(inst: &MailInstance, data: &Path, brief: &str, timeout: Durati
     let start = Instant::now();
     let status = loop {
         match child.try_wait()? {
-            Some(s) => break Some(s),
+            Some(s) => break Ok(s),
+            None if writers().get(&key).copied().unwrap_or(false) => {
+                end_writer(&mut child);
+                break Err("stopped");
+            }
             None if start.elapsed() > timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
+                end_writer(&mut child);
+                break Err("timeout");
             }
             None => std::thread::sleep(Duration::from_millis(100)),
         }
     };
     let out = out_t.join().unwrap_or_default();
     let err = err_t.join().unwrap_or_default();
-    let Some(status) = status else {
-        return finish(json!({"state": "error", "error": format!("writer timed out after {}s", timeout.as_secs()), "finished_at": now()}));
+    let status = match status {
+        Ok(s) => s,
+        Err("stopped") => return end(json!({"state": "stopped", "seconds": start.elapsed().as_secs()})),
+        Err(_) => return end(json!({"state": "error", "error": format!("writer timed out after {}s", timeout.as_secs())})),
     };
-    let text = clean_draft(&out);
+    let from_file = out_file.and_then(|p| std::fs::read_to_string(p).ok()).map(|t| clean_draft(&t)).filter(|t| !t.is_empty());
+    let text = from_file.unwrap_or_else(|| clean_draft(&out));
     if !status.success() || text.is_empty() {
-        let tail = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
-        let msg = if tail.is_empty() { format!("writer exited {} with no output", status.code().unwrap_or(-1)) } else { tail };
-        return finish(json!({"state": "error", "error": msg, "finished_at": now()}));
+        return end(json!({"state": "error", "error": writer_error(status.code(), &err, &out)}));
     }
-    finish(json!({"state": "done", "text": text, "chars": text.chars().count(), "finished_at": now(), "seconds": start.elapsed().as_secs()}))
+    end(json!({"state": "done", "text": text, "chars": text.chars().count(), "seconds": start.elapsed().as_secs()}))
 }
 
-/// Text → the e-mail typography preview (same HTML builder as a sent mail). With a subject, the preview is the
-/// real mail (sender template, address block, opt-out footer) minus the inline logo.
+/// Every `cid:` picture of `html` as a data URI (the preview frame cannot reach inline parts).
+fn inline_cids(mut html: String, parts: &[crate::OutAttachment]) -> String {
+    use base64::Engine;
+    for p in parts {
+        let Some(cid) = &p.content_id else { continue };
+        let mime = if cid.to_lowercase().ends_with(".png") { "image/png" } else { "image/jpeg" };
+        html = html.replace(&format!("cid:{cid}"), &format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&p.content)));
+    }
+    html
+}
+
+/// The e-mail preview. With a subject it is the real mail (sender template with logo, featured grid, address block,
+/// opt-out footer), its inline pictures as data URIs; without one only the text in the mail's typography.
 pub fn preview(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<Value> {
     if d.subject.trim().is_empty() {
         let html = crate::render::html_from_text(&d.text, None, "");
         return Ok(json!({"ok": true, "html": html, "chars": d.text.chars().count(), "lang": inst.lang, "full": false}));
     }
     let (ident, r) = render_for(c, inst, d, "vorschau@example.com", "")?;
-    let html = crate::render::html_from_text(&r.text, None, "");
+    let html = inline_cids(r.html, &inline_parts(&ident, d));
     Ok(json!({"ok": true, "html": html, "subject": r.subject, "from": ident.from, "chars": d.text.chars().count(), "lang": inst.lang, "full": true}))
 }
 
@@ -792,7 +1070,7 @@ mod tests {
     }
 
     fn draft() -> Draft {
-        Draft { subject: "Herbst {neu}".into(), text: "Liebe Freunde,\n\nneu im Laden: {nichts}.\n\nHerzliche Grüße aus Berlin\nPhilip Drozd".into(), identity: None }
+        Draft { subject: "Herbst {neu}".into(), text: "Liebe Freunde,\n\nneu im Laden: {nichts}.\n\nHerzliche Grüße aus Berlin\nPhilip Drozd".into(), identity: None, featured: vec![] }
     }
 
     #[test]
@@ -945,10 +1223,10 @@ mod tests {
         let t = testutil::db();
         let mut inst = testutil::zeitwerk();
         // no writer configured → says so instead of failing obscurely
-        assert!(run_writer(&inst, &t.dir, "brief", Duration::from_secs(5)).unwrap_err().to_string().contains("kein Newsletter-Schreiber"));
+        assert!(run_writer(&inst, &t.dir, "brief", &[], "", Duration::from_secs(5)).unwrap_err().to_string().contains("kein Newsletter-Schreiber"));
         let script = t.dir.join("w.sh");
-        // the fake writer: echoes the brief, reports whether the API keys leaked, and that the status said running
-        std::fs::write(&script, format!("#!/bin/sh\nread b\necho \"DRAFT:$b key=${{ANTHROPIC_API_KEY:-none}} tok=${{ANTHROPIC_AUTH_TOKEN:-none}}\"\ngrep -q running {}\n", status_path(&t.dir).display())).unwrap();
+        // the fake writer: echoes the brief, reports whether the API keys leaked, the agent, and that the status said running
+        std::fs::write(&script, format!("#!/bin/sh\nread b\necho \"DRAFT:$b key=${{ANTHROPIC_API_KEY:-none}} tok=${{ANTHROPIC_AUTH_TOKEN:-none}} agent=$MAIL_WRITER_AGENT\"\ngrep -q running {}\n", status_path(&t.dir).display())).unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(script.display().to_string());
         // SAFETY: test-only vars; the writer must never see them
@@ -956,27 +1234,140 @@ mod tests {
             std::env::set_var("ANTHROPIC_API_KEY", "sk-test");
             std::env::set_var("ANTHROPIC_AUTH_TOKEN", "tok-test");
         }
-        let r = run_writer(&inst, &t.dir, "Herbst-Auktion", Duration::from_secs(20)).unwrap();
+        assert!(run_writer(&inst, &t.dir, "x", &[], "gpt", Duration::from_secs(5)).unwrap_err().to_string().contains("unknown writer agent"));
+        let r = run_writer(&inst, &t.dir, "Herbst-Auktion", &[], "opus", Duration::from_secs(20)).unwrap();
         assert_eq!(r["state"], "done", "{r}");
-        assert_eq!(r["text"], "DRAFT:Herbst-Auktion key=none tok=none");
-        assert_eq!(writer_status(&t.dir)["state"], "done");
+        assert_eq!(r["text"], "DRAFT:Herbst-Auktion key=none tok=none agent=opus");
+        assert_eq!((writer_status(&t.dir)["state"].as_str(), writer_status(&t.dir)["agent"].as_str()), (Some("done"), Some("opus")));
         let slow = t.dir.join("slow.sh");
         std::fs::write(&slow, "#!/bin/sh\nsleep 5\necho late\n").unwrap();
         std::fs::set_permissions(&slow, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(slow.display().to_string());
-        let r = run_writer(&inst, &t.dir, "x", Duration::from_millis(300)).unwrap();
+        let r = run_writer(&inst, &t.dir, "x", &[], "", Duration::from_millis(300)).unwrap();
         assert!(r["error"].as_str().unwrap().contains("timed out"), "{r}");
+        // Stop ends the run and the processes it started (its own group): the grandchild never writes its file
+        let late = t.dir.join("late.txt");
+        let stoppable = t.dir.join("stop.sh");
+        std::fs::write(&stoppable, format!("#!/bin/sh\n(sleep 2; touch {}) &\nsleep 30\n", late.display())).unwrap();
+        std::fs::set_permissions(&stoppable, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        inst.newsletter.writer = Some(stoppable.display().to_string());
+        let (i2, d2) = (inst.clone(), t.dir.clone());
+        let h = std::thread::spawn(move || run_writer(&i2, &d2, "x", &[], "qwen", Duration::from_secs(60)).unwrap());
+        let t0 = Instant::now();
+        while writer_status(&t.dir)["pid"].is_null() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(request_writer_stop(&t.dir));
+        let r = h.join().unwrap();
+        assert_eq!((r["state"].as_str(), r["agent"].as_str()), (Some("stopped"), Some("qwen")), "{r}");
+        assert!(t0.elapsed() < Duration::from_secs(5), "Stop does not wait for the run");
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!late.exists(), "the writer's children end with it");
+        assert!(!request_writer_stop(&t.dir), "nothing running → nothing to stop");
+        // a running status no run of this process holds (the server restarted mid-run) reads as an error
+        write_status(&t.dir, &json!({"state": "running", "agent": "opus", "started_epoch": epoch_s(), "pid": 1})).unwrap();
+        assert_eq!((writer_status(&t.dir)["state"].as_str(), request_writer_stop(&t.dir)), (Some("error"), false));
+        // a failed agent reports its own words, even when it prints them on stdout (claude -p: an expired login)
+        let fail = t.dir.join("fail.sh");
+        std::fs::write(&fail, "#!/bin/sh\necho 'Failed to authenticate: OAuth session expired and could not be refreshed'\nexit 1\n").unwrap();
+        std::fs::set_permissions(&fail, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        inst.newsletter.writer = Some(fail.display().to_string());
+        let r = run_writer(&inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
+        assert_eq!((r["state"].as_str(), r["error"].as_str()), (Some("error"), Some("Failed to authenticate: OAuth session expired and could not be refreshed")));
+        assert_eq!(writer_error(Some(2), "", " \n"), "writer exited 2 with no output");
         assert_eq!(clean_draft("```text\nHallo\n```"), "Hallo");
         // a skill writer: claude -p with the prompt on stdin, run in the skill's project root
         std::fs::create_dir_all(t.dir.join("proj/.claude/skills/gn")).unwrap();
         let skill = t.dir.join("proj/.claude/skills/gn/SKILL.md");
         std::fs::write(&skill, "x").unwrap();
-        let (c, input) = writer_command(&skill.display().to_string(), "Herbst").unwrap();
-        assert!(c.get_program().to_string_lossy().ends_with("claude"));
-        assert_eq!(c.get_args().collect::<Vec<_>>(), vec!["-p", "--dangerously-skip-permissions"]);
-        assert_eq!(c.get_current_dir(), Some(t.dir.join("proj").as_path()));
-        assert!(input.contains("SKILL.md") && input.ends_with("BRIEF:\nHerbst\n"));
-        assert!(c.get_envs().any(|(k, v)| k == "ANTHROPIC_API_KEY" && v.is_none()), "key removed from the child env");
-        assert!(writer_command("/nope/SKILL.md", "b").is_err());
+        let dir = t.dir.join("run");
+        let run = writer_command(&skill.display().to_string(), "Herbst", agent("sonnet").unwrap(), &dir).unwrap();
+        assert!(run.cmd.get_program().to_string_lossy().ends_with("claude"));
+        assert_eq!(run.cmd.get_args().collect::<Vec<_>>(), vec!["-p", "--dangerously-skip-permissions", "--model", "claude-sonnet-5-5"]);
+        assert_eq!(run.cmd.get_current_dir(), Some(t.dir.join("proj").as_path()));
+        assert!(run.input.contains("SKILL.md") && run.input.ends_with("BRIEF:\nHerbst\n") && run.out_file.is_none());
+        assert!(run.cmd.get_envs().any(|(k, v)| k == "ANTHROPIC_API_KEY" && v.is_none()), "key removed from the child env");
+        // the Qwen lane: a one-shot Hermes chat over a prompt file; the draft comes back in a file
+        let run = writer_command(&skill.display().to_string(), "Herbst", agent("qwen").unwrap(), &dir).unwrap();
+        assert!(run.cmd.get_program().to_string_lossy().ends_with("hermes"));
+        let args: Vec<_> = run.cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..4], ["-p", "default", "chat", "--query-file"]);
+        let prompt = std::fs::read_to_string(&args[4]).unwrap();
+        assert!(prompt.contains("BRIEF:\nHerbst") && prompt.contains(&dir.join("draft.txt").display().to_string()), "{prompt}");
+        assert_eq!(run.out_file, Some(dir.join("draft.txt")));
+        assert!(run.cmd.get_envs().any(|(k, v)| k == "HERMES_HOME" && v.is_none()));
+        assert!(writer_command("/nope/SKILL.md", "b", agent("").unwrap(), &dir).is_err());
+    }
+
+    struct Shop;
+    impl crate::FeaturedSource for Shop {
+        fn label(&self) -> String {
+            "Produkte".into()
+        }
+        fn search(&self, _c: &Connection, _q: &str, _limit: usize) -> Result<Vec<crate::FeaturedItem>> {
+            Ok(vec![])
+        }
+        fn items(&self, _c: &Connection, ids: &[i64]) -> Result<Vec<crate::FeaturedItem>> {
+            let sha = "ab".repeat(32);
+            Ok(ids
+                .iter()
+                .filter(|i| **i < 100)
+                .map(|i| crate::FeaturedItem { id: *i, title: format!("Stuhl <{i}>"), code: format!("AD-{i}"), lines: vec!["Kalkstein".into(), String::new()], image: (*i == 7).then(|| format!("{sha}.jpg")) })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn featured_items_render_as_a_picture_grid_where_the_writer_put_them() {
+        let t = testutil::db();
+        let mut inst = crate::send::tests::live().with_featured_source(Arc::new(Shop));
+        inst.newsletter.subscriber_source = Some(list_dir(&t));
+        // the 640 px thumbnail of item 7's cover in the kernel file store
+        std::fs::create_dir_all(t.dir.join("thumbs")).unwrap();
+        std::fs::write(t.dir.join("thumbs").join(format!("{}_640.jpg", "ab".repeat(32))), b"\xff\xd8JPEG").unwrap();
+        // the pick: saved, repeats and unknown ids dropped, order kept
+        t.db.write(|c| save_featured(c, &[7, 3])).unwrap();
+        assert_eq!(t.db.read(featured_ids).unwrap(), vec![7, 3]);
+        assert!(t.db.write(|c| save_featured(c, &[1; 9])).is_err());
+        let feats = t.db.read(|c| load_features(c, &inst, &t.dir, &[7, 3, 7, 500])).unwrap();
+        assert_eq!(feats.iter().map(|f| f.item.id).collect::<Vec<_>>(), vec![7, 3]);
+        assert_eq!((feats[0].jpeg.as_deref(), feats[1].jpeg.as_deref()), (Some(&b"\xff\xd8JPEG"[..]), None));
+        let ov = t.db.read(|c| overview(c, &inst, &t.dir)).unwrap();
+        assert_eq!((ov["featured"]["label"].as_str(), ov["featured"]["items"][0]["code"].as_str(), ov["agents"][2].as_str()), (Some("Produkte"), Some("AD-7"), Some("qwen")));
+        // the writer's {products} line marks the place: text above, grid, text below
+        let d = Draft { text: "Oben.\n\n{products}\n\nUnten.\n{products}".into(), featured: feats.clone(), ..draft() };
+        let (_, r) = t.db.read(|c| render_for(c, &inst, &d, "a@b.de", "")).unwrap();
+        assert!(r.text.contains("Oben.\n\nStuhl <7>\nAD-7\nKalkstein\n\nStuhl <3>\nAD-3\nKalkstein\n\nUnten."), "{}", r.text);
+        assert!(!r.text.contains("products") && !r.text.contains("@@"), "{}", r.text);
+        let grid = r.html.find("<table").expect("grid");
+        assert!(r.html.find("Oben.").unwrap() < grid && grid < r.html.find("Unten.").unwrap(), "{}", r.html);
+        assert!(r.html.contains("src=\"cid:feat-7.jpg\" alt=\"Stuhl &lt;7&gt;\"") && !r.html.contains("cid:feat-3.jpg"), "{}", r.html);
+        assert_eq!(r.html.matches("<tr>").count(), 1, "two items = one row of two cells");
+        // no {products} line: the grid follows the text; the picture travels inline
+        let d2 = Draft { featured: feats.clone(), ..draft() };
+        let ck = t.db.read(|c| check(c, &inst, &d2)).unwrap();
+        let f = crate::transport::FakeTransport::new();
+        run_campaign(&t.db, &inst, &f, &d2, ck["digest"].as_str().unwrap(), "philip", Duration::ZERO).unwrap();
+        let m = f.sent.lock().unwrap()[0].clone();
+        assert!(m.text.find("Philip Drozd").unwrap() < m.text.find("Stuhl <7>").unwrap(), "{}", m.text);
+        assert_eq!(m.attachments.iter().map(|a| (a.filename.as_str(), a.content_id.as_deref())).collect::<Vec<_>>(), vec![("feat-7.jpg", Some("feat-7.jpg"))]);
+        // another pick is another newsletter (new content key → nobody is skipped as "already sent")
+        assert_ne!(ck["content_key"], t.db.read(|c| check(c, &inst, &draft())).unwrap()["content_key"]);
+        // the preview shows the pictures (data URIs: the frame cannot reach inline parts)
+        let pv = t.db.read(|c| preview(c, &inst, &d2)).unwrap();
+        let html = pv["html"].as_str().unwrap();
+        assert!(html.contains("src=\"data:image/jpeg;base64,/9hKUEVH\"") && !html.contains("cid:"), "{html}");
+        // the writer gets the items as facts plus the {products} rule
+        let b = writer_brief(&inst, " Herbst ", &feats.iter().map(|f| f.item.clone()).collect::<Vec<_>>());
+        assert!(b.starts_with("Herbst\n\nPRODUKTE IM NEWSLETTER") && b.contains("{products}") && b.ends_with("- Stuhl <3> · AD-3 · Kalkstein"), "{b}");
+        assert_eq!(writer_brief(&inst, "Herbst", &[]), "Herbst");
+        // zero picks is a newsletter without products: a {products} line the text still has leaves no trace
+        let none = Draft { text: "Oben.\n\n{products}\n\nUnten.".into(), ..draft() };
+        let (_, r) = t.db.read(|c| render_for(c, &inst, &none, "a@b.de", "")).unwrap();
+        assert!(r.text.contains("Oben.\n\nUnten.") && !r.text.contains("products") && !r.html.contains("products"), "{}", r.text);
+        // without a featured source there is no picker and no grid
+        let plain = crate::send::tests::live();
+        assert!(t.db.read(|c| featured_items(c, &plain, &[7])).unwrap().is_empty());
+        assert!(t.db.read(|c| overview(c, &plain, &t.dir)).unwrap()["featured"].is_null());
     }
 }
