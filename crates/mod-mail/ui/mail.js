@@ -34,9 +34,9 @@ const MAIL_T = {
     'w.running': '{agent} schreibt den Newsletter …', 'w.hint': 'Läuft auf dem Server weiter, auch wenn du die Seite schließt (höchstens 15 Min.). Stopp beendet den Lauf; der Entwurf landet danach im Textfeld.',
     'w.done': 'Fertig: {chars} Zeichen von {agent}{secs}', 'w.applied': 'Der Entwurf steht im Textfeld.', 'w.apply': 'Ins Textfeld übernehmen', 'w.replace_q': 'Den Text im Textfeld durch den neuen Entwurf ersetzen?',
     'w.error': '{agent} ist fehlgeschlagen: {error}', 'w.stopped': 'Gestoppt — kein Entwurf.', 'w.stop': 'Stopp', 'w.stopping': 'Stoppt …', 'w.busy': '✉ Newsletter · {agent}', 'w.notify_ok': 'Newsletter-Entwurf fertig', 'w.notify_err': 'Newsletter-Schreiber fehlgeschlagen', 'w.secs': ' in {n} s', 'w.mins': ' in {n} Min.',
-    'n.editor': 'Betreff + Text', 'n.subject': 'Betreff', 'n.chars': '{n} Zeichen', 'n.save': 'Als Vorlage speichern', 'n.saved': 'Vorlage gespeichert', 'n.preview': 'Vorschau (mit Signatur, Produkten und Abmelde-Hinweis)',
+    'n.editor': 'Betreff + Text', 'n.subject': 'Betreff', 'n.chars': '{n} Zeichen', 'n.save': 'Als Vorlage speichern', 'n.saved': 'Vorlage gespeichert', 'n.preview': 'Vorschau (mit Logo, Produkten, Fußzeile und Abmelde-Hinweis)',
     'n.products_line': 'Die Zeile {products} setzt das Produktraster an diese Stelle; ohne sie steht es unter dem Text.',
-    'n.send': 'Testen und senden', 'n.send_btn': 'Prüfen und senden', 'n.empty': 'Betreff oder Text ist leer.', 'n.brief_empty': 'Das Briefing ist leer.', 'n.test': 'Testmail', 'n.test_ok': 'Testmail an {to} gesendet',
+    'n.send': 'Testen und senden', 'n.send_btn': 'Prüfen und senden', 'n.no_subject': 'Der Betreff fehlt.', 'n.no_text': 'Der Text ist leer.', 'n.brief_empty': 'Das Briefing ist leer.', 'n.test': 'Testmail', 'n.test_ok': 'Testmail an {to} gesendet',
     'n.list': 'Empfänger: {n}', 'n.excl': 'ausgeschlossen: {opted} abgemeldet (lokal) · {blocked} abgemeldet/bereinigt (Mailchimp) · {dup} doppelt · {inv} ungültig',
     'n.confirm': 'Newsletter „{subject}“ jetzt wirklich senden?\n\nVon: {from}\nEmpfänger: {n} (davon {skip} haben genau diesen Newsletter schon — sie werden übersprungen)\nNeu zu senden: {todo}\n\nErste: {first}\n\nEine Mail pro Adresse, 1 s Abstand. Läuft im Hintergrund, Stopp jederzeit.',
     'n.confirm_ok': 'Jetzt senden', 'n.nothing': 'Alle Empfänger haben diesen Newsletter schon.', 'n.started': 'Senden gestartet ({n})', 'n.running': 'Sendet … {sent} gesendet', 'n.stopping': 'Stoppt vor der nächsten Mail …',
@@ -107,9 +107,9 @@ const MAIL_T = {
     'w.running': '{agent} is writing the newsletter …', 'w.hint': 'Keeps running on the server if you close the page (at most 15 min). Stop ends the run; the draft lands in the text box afterwards.',
     'w.done': 'Done: {chars} chars by {agent}{secs}', 'w.applied': 'The draft is in the text box.', 'w.apply': 'Put it in the text box', 'w.replace_q': 'Replace the text in the text box with the new draft?',
     'w.error': '{agent} failed: {error}', 'w.stopped': 'Stopped — no draft.', 'w.stop': 'Stop', 'w.stopping': 'Stopping …', 'w.busy': '✉ Newsletter · {agent}', 'w.notify_ok': 'Newsletter draft ready', 'w.notify_err': 'Newsletter writer failed', 'w.secs': ' in {n} s', 'w.mins': ' in {n} min',
-    'n.editor': 'Subject + text', 'n.subject': 'Subject', 'n.chars': '{n} chars', 'n.save': 'Save as template', 'n.saved': 'Template saved', 'n.preview': 'Preview (with signature, products and opt-out note)',
+    'n.editor': 'Subject + text', 'n.subject': 'Subject', 'n.chars': '{n} chars', 'n.save': 'Save as template', 'n.saved': 'Template saved', 'n.preview': 'Preview (with logo, products, footer and opt-out note)',
     'n.products_line': 'The line {products} puts the product grid there; without it the grid follows the text.',
-    'n.send': 'Test and send', 'n.send_btn': 'Check and send', 'n.empty': 'Subject or text is empty.', 'n.brief_empty': 'The brief is empty.', 'n.test': 'Test mail', 'n.test_ok': 'Test mail sent to {to}',
+    'n.send': 'Test and send', 'n.send_btn': 'Check and send', 'n.no_subject': 'The subject is missing.', 'n.no_text': 'The text is empty.', 'n.brief_empty': 'The brief is empty.', 'n.test': 'Test mail', 'n.test_ok': 'Test mail sent to {to}',
     'n.list': 'Recipients: {n}', 'n.excl': 'excluded: {opted} opted out (local) · {blocked} unsubscribed/cleaned (Mailchimp) · {dup} duplicate · {inv} invalid',
     'n.confirm': 'Really send the newsletter “{subject}” now?\n\nFrom: {from}\nRecipients: {n} ({skip} already got exactly this newsletter — they are skipped)\nNew sends: {todo}\n\nFirst: {first}\n\nOne mail per address, 1 s apart. Runs in the background, Stop at any time.',
     'n.confirm_ok': 'Send now', 'n.nothing': 'Every recipient already got this newsletter.', 'n.started': 'Send started ({n})', 'n.running': 'Sending … {sent} sent', 'n.stopping': 'Stopping before the next mail …',
@@ -771,12 +771,12 @@ function mlPicker(feat, changed) {
   const list = zw.selectList({
     placeholder: mt('n.p_search'), isOn: has, pick: p => toggle(p.item),
     search: async q => ((await api(`${MAIL_API}/newsletter/featured/search?q=${encodeURIComponent(q)}`)).items || [])
-      .map(it => ({ id: it.id, code: it.code, title: it.title, sub: (it.lines || []).join(' · '), image: it.image, item: it })),
+      .map(it => ({ id: it.id, code: it.code, title: it.title, sub: [...(it.lines || []), it.price].filter(Boolean).join(' · '), image: it.image, item: it })),
   });
   const paint = () => {
     count.textContent = items.length ? mt('n.p_count', { n: items.length, max: feat.max }) : mt('n.p_none');
     grid.replaceChildren(...items.map(it => h('div', { class: 'scard' }, it.image ? coverImg({ src: thumb(it.image, 640), alt: '' }, noImg) : noImg(),
-      h('div', { class: 'grow' }, h('div', { class: 'nm' }, it.title), it.code ? h('div', { class: 'mail-hint mono' }, it.code) : null, ...(it.lines || []).map(l => h('div', { class: 'mail-hint' }, l))),
+      h('div', { class: 'grow' }, h('div', { class: 'nm' }, it.title), it.code ? h('div', { class: 'mail-hint mono' }, it.code) : null, ...(it.lines || []).map(l => h('div', { class: 'mail-hint' }, l)), it.price ? h('div', { class: 'mail-hint' }, it.price) : null),
       h('button', { class: 'btn sm', title: mt('n.p_remove'), 'aria-label': mt('n.p_remove'), onclick: () => toggle(it) }, '✕'))));
     grid.hidden = !items.length;
     list.refresh();
@@ -827,7 +827,13 @@ function mlNlWrite(sc, d) {
     ML.wPaint?.(); mlWriterWatch();
   };
   const appliedKey = w => String(w.finished_at || w.started_epoch || '');
-  const apply = w => { text.value = w.text || ''; upd(); localStorage.setItem('zw-mail-nl-applied', appliedKey(w)); paint(); };
+  const apply = w => { if (w.subject) subject.value = w.subject; text.value = w.text || ''; upd(); localStorage.setItem('zw-mail-nl-applied', appliedKey(w)); paint(); };
+  // what a send needs: the missing field is named and focused
+  const ready = () => {
+    const miss = !subject.value.trim() ? [subject, 'n.no_subject'] : !text.value.trim() ? [text, 'n.no_text'] : null;
+    if (miss) { toast(mt(miss[1]), 'warn'); miss[0].focus(); }
+    return !miss;
+  };
   let painted = null;
   const paint = () => {
     if (!agentRow.isConnected) { if (ML.wPaint === paint) ML.wPaint = null; return; }
@@ -865,8 +871,8 @@ function mlNlWrite(sc, d) {
   frame.hidden = true;
   const pv = h('button', { class: 'btn', onclick: async () => {
     const r = await api(`${MAIL_API}/newsletter/preview`, { body: draft() }).catch(fail); if (!r) return;
-    const f = h('iframe', { sandbox: '', style: 'width:100%;height:560px;border:0' }); f.srcdoc = r.html; frame.innerHTML = '';
-    if (r.full) frame.append(h('div', { style: 'padding:6px 10px;font-size:13px;border-bottom:1px solid #ddd' }, h('b', {}, r.subject), ` · ${r.from}`));
+    const f = h('iframe', { sandbox: '', style: 'width:100%;height:760px;border:0' }); f.srcdoc = r.html; frame.innerHTML = '';
+    frame.append(h('div', { style: 'padding:6px 10px;font-size:13px;border-bottom:1px solid #ddd' }, h('b', {}, r.subject), ` · ${r.from}`));
     frame.append(f); frame.hidden = false;
   } }, mt('f.preview'));
 
@@ -875,7 +881,7 @@ function mlNlWrite(sc, d) {
   const testTo = h('input', { class: 'inp', type: 'email', placeholder: 'test@example.com', style: 'max-width:230px', value: ML.cfg.test_to || '' });
   const test = h('button', { class: 'btn', disabled: off, onclick: async () => {
     const to = testTo.value.trim(); if (!mlValid(to)) { toast(mt('c.bad_to'), 'warn'); return; }
-    if (!subject.value.trim() || !text.value.trim()) { toast(mt('n.empty'), 'warn'); return; }
+    if (!ready()) return;
     const r = await api(`${MAIL_API}/newsletter/test`, { body: { ...draft(), to } }).catch(fail); if (!r) return;
     if (r.ok) toast(mt('n.test_ok', { to })); else toast(r.error || 'error', 'err');
   } }, mt('n.test'));
@@ -900,7 +906,7 @@ function mlNlWrite(sc, d) {
   };
   send.onclick = async () => {
     if (send.dataset.running === '1') { await api(`${MAIL_API}/newsletter/stop`, { body: {} }).catch(fail); status.textContent = mt('n.stopping'); return; }
-    if (!subject.value.trim() || !text.value.trim()) { toast(mt('n.empty'), 'warn'); return; }
+    if (!ready()) return;
     const ck = await api(`${MAIL_API}/newsletter/check`, { body: draft() }).catch(fail); if (!ck) return;
     if (!ck.to_send) { toast(mt('n.nothing'), 'warn'); return; }
     const msg = mt('n.confirm', { subject: ck.subject, from: ck.from, n: ck.recipients, skip: ck.already_sent, todo: ck.to_send, first: (ck.first || []).join(', ') });
