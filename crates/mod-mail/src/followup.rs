@@ -327,8 +327,8 @@ fn template_for(cfg: &Cfg, variant: Option<&str>) -> String {
     }
 }
 
-fn identity<'a>(inst: &'a MailInstance, cfg: &Cfg) -> Result<&'a Identity> {
-    inst.identity(Some(&cfg.identity)).or_else(|_| inst.identity(None))
+fn identity(c: &Connection, inst: &MailInstance, cfg: &Cfg) -> Result<Identity> {
+    crate::effective_identity(c, inst, Some(&cfg.identity)).or_else(|_| crate::effective_identity(c, inst, None))
 }
 
 fn out_mail(ident: &Identity, to: &str, r: &Rendered) -> OutMail {
@@ -380,7 +380,7 @@ pub fn send_due(db: &Db, inst: &MailInstance, src: &dyn FollowupSource, transpor
     require_send_enabled(inst)?;
     let cfg = db.read(load_cfg)?;
     anyhow::ensure!(!cfg.review_link.trim().is_empty(), "review_link is empty in the follow-up settings - refusing to send the review ask without a URL");
-    let ident = identity(inst, &cfg)?.clone();
+    let ident = db.read(|c| identity(c, inst, &cfg))?;
     let os = orders(db, src, &cfg, today)?;
     let (el, _) = db.read(|c| select(c, &os, &cfg, today, now_naive()))?;
     let want: HashSet<i64> = req.order_ids.iter().copied().collect();
@@ -511,7 +511,7 @@ pub fn send_test(db: &Db, inst: &MailInstance, src: &dyn FollowupSource, transpo
     anyhow::ensure!(render::valid_addr(&to), "invalid test address: {to:?}");
     require_send_enabled(inst)?;
     let cfg = db.read(load_cfg)?;
-    let ident = identity(inst, &cfg)?.clone();
+    let ident = db.read(|c| identity(c, inst, &cfg))?;
     let os = orders(db, src, &cfg, today)?;
     let (el, _) = db.read(|c| select(c, &os, &cfg, today, now_naive()))?;
     let model = el.first().cloned();
@@ -532,7 +532,7 @@ pub fn send_test(db: &Db, inst: &MailInstance, src: &dyn FollowupSource, transpo
 /// Preview of one template with a sample (or the next due client's) name — no send.
 pub fn preview(db: &Db, inst: &MailInstance, template: &str, name: Option<&str>) -> Result<Value> {
     let cfg = db.read(load_cfg)?;
-    let ident = identity(inst, &cfg)?.clone();
+    let ident = db.read(|c| identity(c, inst, &cfg))?;
     let r = db.read(|c| render_one(c, &cfg, &ident, name.or(Some("Erika Mustermann")), template))?;
     Ok(json!({"ok": true, "template": template, "subject": r.subject, "text": r.text, "html": r.html, "from": ident.from}))
 }

@@ -471,7 +471,7 @@ pub fn signature_duplicate(c: &Connection, m: &QueueRow) -> Option<String> {
 /// (subject, text, html) for one row. Subject and body overrides are independent; the rest comes from the
 /// row's template (default `default`). The logo comes from the row's identity.
 pub fn render_row(c: &Connection, inst: &MailInstance, m: &QueueRow) -> Result<Rendered> {
-    let ident = inst.identity(m.identity.as_deref())?;
+    let ident = crate::effective_identity(c, inst, m.identity.as_deref())?;
     let (mut s_src, mut b_src) = (m.subject.clone(), m.body.clone());
     if s_src.is_none() || b_src.is_none() {
         let tname = m.template.clone().unwrap_or_else(|| DEFAULT_TEMPLATE.into());
@@ -480,7 +480,7 @@ pub fn render_row(c: &Connection, inst: &MailInstance, m: &QueueRow) -> Result<R
         s_src.get_or_insert(ts);
         b_src.get_or_insert(tb);
     }
-    let r = render::render_parts(s_src.as_deref().unwrap_or(""), b_src.as_deref().unwrap_or(""), m.name.as_deref(), &m.to_email, &m.placeholders, ident)?;
+    let r = render::render_parts(s_src.as_deref().unwrap_or(""), b_src.as_deref().unwrap_or(""), m.name.as_deref(), &m.to_email, &m.placeholders, &ident)?;
     let (text, html) = render::append_quote(r.text, r.html, &m.reply);
     Ok(Rendered { subject: r.subject, text, html })
 }
@@ -494,7 +494,7 @@ pub fn validate_mail(c: &Connection, inst: &MailInstance, m: &QueueRow) -> Vec<S
     for (f, v) in [("cc", &m.cc), ("bcc", &m.bcc)] {
         e.extend(render::normalize_recipients(&v.clone().map(Value::String).unwrap_or(Value::Null), f).1);
     }
-    if let Err(x) = inst.identity(m.identity.as_deref()) {
+    if let Err(x) = crate::effective_identity(c, inst, m.identity.as_deref()) {
         e.push(x.to_string());
     }
     for (f, v, lim) in [("subject", &m.subject, MAX_SUBJECT), ("body", &m.body, MAX_BODY)] {
@@ -527,8 +527,8 @@ pub fn validate_mail(c: &Connection, inst: &MailInstance, m: &QueueRow) -> Vec<S
 /// The digest binding a send approval to this row's exact recipients + rendered content + attachment bytes.
 pub fn render_digest(c: &Connection, inst: &MailInstance, m: &QueueRow) -> Result<String> {
     let r = render_row(c, inst, m)?;
-    let ident = inst.identity(m.identity.as_deref())?;
-    Ok(render::digest(&m.id, &m.to_email, &render::split_list(m.cc.as_deref()), &render::split_list(m.bcc.as_deref()), &r, ident, &m.attachments, &m.reply))
+    let ident = crate::effective_identity(c, inst, m.identity.as_deref())?;
+    Ok(render::digest(&m.id, &m.to_email, &render::split_list(m.cc.as_deref()), &render::split_list(m.bcc.as_deref()), &r, &ident, &m.attachments, &m.reply))
 }
 
 /// Import a payload into the queue. NEVER sends. Re-import of an id updates a `ready`/`error` row (re-validated);

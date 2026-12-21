@@ -341,8 +341,8 @@ fn sha(s: &str) -> String {
 }
 
 /// Validated (identity key, subject, body). Subject: one line, ≤ MAX_SUBJECT; body: the text, ≤ MAX_TEXT.
-fn clean_draft_parts<'a>(inst: &'a MailInstance, d: &Draft) -> Result<(&'a crate::Identity, String, String)> {
-    let ident = inst.identity(d.identity.as_deref())?;
+fn clean_draft_parts(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<(crate::Identity, String, String)> {
+    let ident = crate::effective_identity(c, inst, d.identity.as_deref())?;
     let subject = d.subject.trim().to_string();
     anyhow::ensure!(!subject.is_empty(), "{}", inst.lang.t("Betreff fehlt", "subject is empty"));
     anyhow::ensure!(!subject.contains('\n') && !subject.contains('\r'), "subject must be one line");
@@ -369,7 +369,7 @@ pub fn footer(inst: &MailInstance, reply: &str) -> String {
 /// address block) if it exists with `{subject}`/`{body}`, else `{body}` + `{logo}`; then the opt-out footer.
 /// Subject and body go in as placeholder VALUES, so a `{` in the copy is never read as a token.
 pub fn render_for(c: &Connection, inst: &MailInstance, d: &Draft, to: &str, name: &str) -> Result<(crate::Identity, Rendered)> {
-    let (ident, subject, body) = clean_draft_parts(inst, d)?;
+    let (ident, subject, body) = clean_draft_parts(c, inst, d)?;
     let reply = ident.reply_to.clone().unwrap_or_else(|| ident.from.clone());
     let tpl = store::get_template(c, store::KIND_CUSTOM, &ident.key)?.map(|t| t.text).filter(|t| t.contains("{body}"));
     let (s_src, b_src) = match tpl {
@@ -382,7 +382,7 @@ pub fn render_for(c: &Connection, inst: &MailInstance, d: &Draft, to: &str, name
     ph.insert("body".to_string(), body);
     ph.insert("nl_footer".to_string(), footer(inst, &reply));
     let nm = (!name.trim().is_empty()).then_some(name);
-    let r = crate::render::render_parts(&s_src, &b_src, nm, to, &ph, ident)?;
+    let r = crate::render::render_parts(&s_src, &b_src, nm, to, &ph, &ident)?;
     let errs = crate::render::check_rendered(&r);
     anyhow::ensure!(errs.is_empty(), "render: {}", errs.join("; "));
     Ok((ident.clone(), r))
@@ -415,7 +415,7 @@ fn out_mail(inst: &MailInstance, ident: &crate::Identity, to: &str, r: &Rendered
 /// The send check the operator confirms: recipient count + digest over content, identity and the exact list;
 /// `already_sent` = addresses that got this very newsletter before (they are skipped).
 pub fn check(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<Value> {
-    let (ident, subject, body) = clean_draft_parts(inst, d)?;
+    let (ident, subject, body) = clean_draft_parts(c, inst, d)?;
     let rl = recipients(c, inst)?;
     anyhow::ensure!(rl.list.len() <= MAX_RECIPIENTS, "recipient list too large ({} > {MAX_RECIPIENTS})", rl.list.len());
     let key = content_key(&ident.key, &subject, &body);
@@ -481,8 +481,7 @@ pub fn run_campaign(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: 
 }
 
 fn campaign_inner(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: &Draft, ck: &Value, actor: &str, pace: Duration) -> Result<Value> {
-    let (ident, subject, body) = clean_draft_parts(inst, d)?;
-    let ident = ident.clone();
+    let (ident, subject, body) = db.read(|c| clean_draft_parts(c, inst, d))?;
     let key = ck["content_key"].as_str().unwrap_or_default().to_string();
     let reff = format!("nl-{key}");
     let list = db.read(|c| recipients(c, inst))?.list;
