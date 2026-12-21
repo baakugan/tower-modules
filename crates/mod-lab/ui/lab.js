@@ -1,6 +1,6 @@
 /* mod-lab Image Lab module UI (crate mod-lab, ADR 0006 / 0026 / 0029) — the cockpit PAGE.
    Served inside /modules.js after app.js and views.js, so it uses their globals:
-   h, api, toast, fail, openDetail, openIn, pageHash, renderSide, renderCrumbs, closeDetail, S, M.
+   h, api, toast, fail, openDetail, openIn, pageHash, renderSide, renderCrumbs, hideDetail, S, M.
 
    A kernel page (ADR 0029 §4), never an overlay: the title goes to #title, the engine pill and the
    "AD-<nr>" back link to #bar, the cockpit to #view — the main nav stays visible in the base window,
@@ -1119,7 +1119,7 @@
     const addr = labAddr(location.hash);
     if (U) teardown();
     // synchronously a page (the kernel's hashchange reads S right after show() returns)
-    if (S.detail || $('#detail').classList.contains('open')) closeDetail();   // like showQueue: before S changes
+    if (S.detail || $('#detail').classList.contains('open')) hideDetail();   // like showQueue: before S changes; the record's entry stays
     S.review = true; S.page = 'lab'; S.start = false; S.hist = false; S.doc = null; curAddr = addr; renderSide();
     // address: a lab address stays (a record opened over it keeps its &re=…&row=); any other → push #lab
     if (!/^#lab(&|$)/.test(location.hash)) pageHash(addr);
