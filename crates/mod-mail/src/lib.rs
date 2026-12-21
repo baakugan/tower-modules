@@ -82,18 +82,56 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// Philip Drozd <philip@zeitwerk-home.de>, red-signature logo.
+    /// The Zeitwerk identity, red-signature logo.
     pub fn zeitwerk() -> Identity {
         Identity { key: "zeitwerk".into(), from: "Philip Drozd <philip@zeitwerk-home.de>".into(), reply_to: Some("philip@zeitwerk-home.de".into()), logo: Some(PathBuf::from(ZEITWERK_LOGO)), logo_alt: "Zeitwerk Home".into(), default_template: None }
     }
-    /// Zeitwerk Home <support@zeitwerk-home.de>, red-signature logo.
+    /// The Zeitwerk support identity, red-signature logo.
     pub fn support() -> Identity {
         Identity { key: "support".into(), from: "Zeitwerk Home <support@zeitwerk-home.de>".into(), reply_to: Some("support@zeitwerk-home.de".into()), logo: Some(PathBuf::from(ZEITWERK_LOGO)), logo_alt: "Zeitwerk Home".into(), default_template: None }
     }
-    /// Philip Drozd <pdrozd@quintlabs.com>, no logo.
+    /// The Quintlabs identity, no logo.
     pub fn quintlabs() -> Identity {
         Identity { key: "quintlabs".into(), from: "Philip Drozd <pdrozd@quintlabs.com>".into(), reply_to: Some("pdrozd@quintlabs.com".into()), logo: None, logo_alt: String::new(), default_template: None }
     }
+}
+
+/// One identity's From/Reply-to override, set from the mail page's gear. Stored as the `mail_identities`
+/// mail_setting: a JSON array of these. An entry replaces `from`/`reply_to` of the identity with the same key;
+/// the compiled-in identity (and its logo) stays the fallback.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IdentityOverride {
+    pub key: String,
+    pub from: String,
+    pub reply_to: Option<String>,
+}
+
+/// The stored overrides (empty when none).
+pub fn identity_overrides(c: &rusqlite::Connection) -> anyhow::Result<Vec<IdentityOverride>> {
+    Ok(store::setting_get(c, "mail_identities")?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
+/// The instance's identities with the stored overrides applied.
+pub fn effective_identities(c: &rusqlite::Connection, inst: &MailInstance) -> Vec<Identity> {
+    let ov = identity_overrides(c).unwrap_or_default();
+    inst.identities.iter().map(|i| {
+        let mut b = i.clone();
+        if let Some(o) = ov.iter().find(|o| o.key == i.key) {
+            b.from = o.from.clone();
+            b.reply_to = o.reply_to.clone();
+        }
+        b
+    }).collect()
+}
+
+/// [`effective_identities`] for one row's identity key (absent/unknown → the instance default, as [`MailInstance::identity`]).
+pub fn effective_identity(c: &rusqlite::Connection, inst: &MailInstance, key: Option<&str>) -> anyhow::Result<Identity> {
+    let mut b = inst.identity(key)?.clone();
+    if let Some(o) = identity_overrides(c)?.into_iter().find(|o| o.key == b.key) {
+        b.from = o.from;
+        b.reply_to = o.reply_to;
+    }
+    Ok(b)
 }
 
 /// The Zeitwerk signature logo (since 2026-09-27, as in the old tool).
