@@ -1361,6 +1361,10 @@ mod tests {
         let b = writer_brief(&inst, " Herbst ", &feats.iter().map(|f| f.item.clone()).collect::<Vec<_>>());
         assert!(b.starts_with("Herbst\n\nPRODUKTE IM NEWSLETTER") && b.contains("{products}") && b.ends_with("- Stuhl <3> · AD-3 · Kalkstein"), "{b}");
         assert_eq!(writer_brief(&inst, "Herbst", &[]), "Herbst");
+        // zero picks is a newsletter without products: a {products} line the text still has leaves no trace
+        let none = Draft { text: "Oben.\n\n{products}\n\nUnten.".into(), ..draft() };
+        let (_, r) = t.db.read(|c| render_for(c, &inst, &none, "a@b.de", "")).unwrap();
+        assert!(r.text.contains("Oben.\n\nUnten.") && !r.text.contains("products") && !r.html.contains("products"), "{}", r.text);
         // without a featured source there is no picker and no grid
         let plain = crate::send::tests::live();
         assert!(t.db.read(|c| featured_items(c, &plain, &[7])).unwrap().is_empty());

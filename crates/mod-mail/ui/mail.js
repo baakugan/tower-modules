@@ -27,8 +27,8 @@ const MAIL_T = {
     'tab.nl_write': 'Erstellen', 'tab.nl_stats': 'Statistik', 'n.stats_intro': 'Statistik: wer den Newsletter bekommt, und was aus den bisherigen Kampagnen wurde. Öffnungen kommen aus den Resend-Ereignissen, die „Gesendet“ prüft.',
     'n.subs': 'Abonnenten', 'n.none': 'Für diese Instanz ist keine Empfängerliste hinterlegt — die Liste ist leer.', 'n.samples': 'Beispiel-Empfänger',
     'n.k_subs': 'Abonnenten', 'n.k_list': 'Empfänger', 'n.k_rate': 'Öffnungsrate', 'n.k_campaigns': 'Kampagnen', 'n.k_last': 'Letzte Kampagne',
-    'n.products': '{label}', 'n.p_hint': 'Die gewählten {label} stehen im Newsletter als Raster mit Bild und Eckdaten, zwei pro Zeile. Der Schreiber bekommt sie mit dem Briefing.',
-    'n.p_search': 'Suchen: Name oder Nummer …', 'n.p_none': 'Noch nichts gewählt — meist sind es 4.', 'n.p_count': '{n} gewählt (höchstens {max})', 'n.p_full': 'Höchstens {max}.', 'n.p_nohit': 'Kein Treffer.', 'n.p_remove': 'Aus dem Newsletter nehmen', 'n.p_in': 'gewählt',
+    'n.products': '{label}', 'n.p_hint': 'Die gewählten {label} stehen im Newsletter als Raster mit Bild und Eckdaten, zwei pro Zeile; der Schreiber bekommt sie mit dem Briefing. Keine Auswahl ist auch richtig: dann kommt der Newsletter ohne aus.',
+    'n.p_search': 'Suchen: Name oder Nummer …', 'n.p_none': 'Keine gewählt — der Newsletter geht ohne sie raus.', 'n.p_count': '{n} gewählt (höchstens {max})', 'n.p_full': 'Höchstens {max}.', 'n.p_remove': 'Aus dem Newsletter nehmen',
     'n.brief': 'Briefing', 'n.brief_ph': 'Worum geht es? Anlass, Ton, was die Leser tun sollen …', 'n.agents': 'Schreiben mit', 'n.no_writer': 'Kein Schreiber konfiguriert.',
     'a.sonnet': 'Claude Sonnet', 'a.opus': 'Claude Opus', 'a.qwen': 'Qwen (lokal)', 'a.sonnet_t': 'Claude Sonnet 5.5 über claude -p (Abo)', 'a.opus_t': 'Claude Opus 5.5 über claude -p (Abo), gründlicher und langsamer', 'a.qwen_t': 'Qwen über Hermes auf dem Tower, wartet in der lokalen Warteschlange',
     'w.running': '{agent} schreibt den Newsletter …', 'w.hint': 'Läuft auf dem Server weiter, auch wenn du die Seite schließt (höchstens 15 Min.). Stopp beendet den Lauf; der Entwurf landet danach im Textfeld.',
@@ -100,8 +100,8 @@ const MAIL_T = {
     'tab.nl_write': 'Generate', 'tab.nl_stats': 'Stats', 'n.stats_intro': 'Stats: who gets the newsletter, and how past campaigns did. Opens come from the Resend events that “Sent Out” verifies.',
     'n.subs': 'Subscribers', 'n.none': 'No recipient list is configured for this instance — the list is empty.', 'n.samples': 'Sample recipients',
     'n.k_subs': 'Subscribers', 'n.k_list': 'Recipients', 'n.k_rate': 'Open rate', 'n.k_campaigns': 'Campaigns', 'n.k_last': 'Last campaign',
-    'n.products': '{label}', 'n.p_hint': 'The picked {label} appear in the newsletter as a grid with picture and key facts, two per row. The writer gets them with the brief.',
-    'n.p_search': 'Find: name or number …', 'n.p_none': 'Nothing picked yet — usually 4.', 'n.p_count': '{n} picked (at most {max})', 'n.p_full': 'At most {max}.', 'n.p_nohit': 'No match.', 'n.p_remove': 'Take out of the newsletter', 'n.p_in': 'picked',
+    'n.products': '{label}', 'n.p_hint': 'The picked {label} appear in the newsletter as a grid with picture and key facts, two per row; the writer gets them with the brief. Picking none is fine too: the newsletter then goes without.',
+    'n.p_search': 'Find: name or number …', 'n.p_none': 'None picked — the newsletter goes out without them.', 'n.p_count': '{n} picked (at most {max})', 'n.p_full': 'At most {max}.', 'n.p_remove': 'Take out of the newsletter',
     'n.brief': 'Brief', 'n.brief_ph': 'What is it about? Occasion, tone, what readers should do …', 'n.agents': 'Write with', 'n.no_writer': 'No writer configured.',
     'a.sonnet': 'Claude Sonnet', 'a.opus': 'Claude Opus', 'a.qwen': 'Qwen (local)', 'a.sonnet_t': 'Claude Sonnet 5.5 via claude -p (subscription)', 'a.opus_t': 'Claude Opus 5.5 via claude -p (subscription), more thorough and slower', 'a.qwen_t': 'Qwen via Hermes on the Tower, waits in the local queue',
     'w.running': '{agent} is writing the newsletter …', 'w.hint': 'Keeps running on the server if you close the page (at most 15 min). Stop ends the run; the draft lands in the text box afterwards.',
@@ -191,20 +191,14 @@ const MAIL_CSS = `
 .mail-feat[hidden]{display:none}
 .mail-feat .scard{align-items:flex-start;cursor:default}
 .mail-feat .scard:hover{border-color:var(--line);background:var(--surface)}
-.mail-feat img,.mail-feat .mail-noimg{width:112px;height:112px;object-fit:cover;flex:none;border:1px solid var(--line);border-radius:var(--radius);background:var(--well)}
+.mail-feat img,.mail-feat .mail-noimg{width:96px;height:96px;object-fit:cover;flex:none;border:1px solid var(--line);border-radius:var(--radius);background:var(--well)}
 .mail-feat .nm{white-space:normal;font-weight:600}
-.mail-hits{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius);padding:3px}
-.mail-hit{display:flex;gap:10px;align-items:center;padding:3px 6px;border:1px solid transparent;border-radius:var(--radius);cursor:pointer;min-width:0}
-.mail-hit:hover,.mail-hit:focus-visible{background:var(--raised);border-color:var(--line)}
-.mail-hit.on{border-color:var(--accent)}
-.mail-hit img,.mail-hit .mail-noimg{width:40px;height:40px;object-fit:cover;flex:none;border-radius:var(--radius);background:var(--well)}
-.mail-hit .grow{min-width:0;flex:1}
-.mail-hit .nm,.mail-hit .mail-hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mail-hits>.mail-hint{padding:6px}
+.mail-pickwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:start;max-width:1100px}
+.mail-pickwrap>.zw-select{height:440px;border-right:1px solid var(--line);padding-right:12px}
 .mail-brief{width:100%;height:110px}
 .mail-sec .zw-prog{margin:4px 0 8px}
 #tabs .tab.mail-sub .nm::before{content:"› ";color:var(--muted)}
-@media (max-width:640px){.mail-feat{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.mail-pickwrap{grid-template-columns:minmax(0,1fr)}.mail-pickwrap>.zw-select{border-right:0;padding-right:0;height:320px}.mail-feat{grid-template-columns:minmax(0,1fr)}}
 `;
 function mlCss() {
   if (document.getElementById('mail-css')) return;
@@ -730,6 +724,8 @@ function mlNlStats(sc, d) {
    header's busy gears and the finish notification follow it; the Erstellen page paints from ML.wr (ML.wPaint). */
 const mlAgent = k => (k && MAIL_T.en[`a.${k}`] ? mt(`a.${k}`) : k || '?');
 const mlSecs = s => (s == null ? '' : s < 120 ? mt('w.secs', { n: s }) : mt('w.mins', { n: Math.round(s / 60) }));
+/** Seconds the agent's last finished run took (this browser): paces the writer's progress bar; 120 s before one. */
+const mlExpect = k => +(JSON.parse(localStorage.getItem('zw-mail-nl-secs') || '{}')[k]) || 120;
 const mlNlHref = '#mail&tab=newsletter';
 async function mlWriterWatch() {
   clearTimeout(ML.wTimer); ML.wTimer = null;
@@ -749,53 +745,44 @@ async function mlWriterWatch() {
 }
 function mlWriterDone(w) {
   const agent = mlAgent(w.agent), open = () => openIn(mlNlHref, 'here');
-  if (w.state === 'done') { toast(mt('w.notify_ok')); sysNotify(mt('w.notify_ok'), mt('w.done', { chars: w.chars || 0, agent, secs: mlSecs(w.seconds) }), open); }
+  if (w.state === 'done') {
+    if (w.seconds > 0) localStorage.setItem('zw-mail-nl-secs', JSON.stringify({ ...JSON.parse(localStorage.getItem('zw-mail-nl-secs') || '{}'), [w.agent]: w.seconds }));
+    toast(mt('w.notify_ok')); sysNotify(mt('w.notify_ok'), mt('w.done', { chars: w.chars || 0, agent, secs: mlSecs(w.seconds) }), open);
+  }
   else if (w.state === 'error') { toast(mt('w.error', { agent, error: w.error || '?' }), 'err'); sysNotify(mt('w.notify_err'), w.error || '', open); }
 }
 
-/** The picker of featured items (the host's FeaturedSource, e.g. products): the pick as a 2-column grid of cards
- *  (picture + facts, ✕ takes one out), a search below whose rows add / take out with one click. Saved on every
- *  change. `changed()` runs after a change; returns {el, ids()}. */
+/** The picker of featured items (the host's FeaturedSource, e.g. products): the kernel's select-list (search on top, a
+ *  row click adds / takes out) beside the pick as a 2-column grid of cards (picture + facts, ✕ takes one out). None
+ *  is a valid pick. Saved on every change; `changed()` runs after one. Returns {el, ids()}. */
 function mlPicker(feat, changed) {
-  let items = [...(feat.items || [])], found = null, seq = 0, deb;   // found: null until the first search answered
-  const grid = h('div', { class: 'mail-feat' }), count = mlHint(), hits = h('div', { class: 'mail-hits' });
-  const q = h('input', { class: 'inp', type: 'search', placeholder: mt('n.p_search'), style: 'width:100%;max-width:330px', 'aria-label': mt('n.p_search') });
+  let items = [...(feat.items || [])];
+  const grid = h('div', { class: 'mail-feat' }), count = mlHint();
   const noImg = () => h('span', { class: 'mail-noimg' });
-  const pic = (it, w) => (it.image ? coverImg({ src: thumb(it.image, w), alt: '', loading: 'lazy' }, noImg) : noImg());
-  const has = it => items.some(x => x.id === it.id);
+  const has = id => items.some(x => x.id === id);
   const save = async next => {
     const r = await api(`${MAIL_API}/newsletter/featured`, { body: { featured: next.map(x => x.id) } }).catch(fail); if (!r) return;
     items = r.items || []; paint(); changed();
   };
   const toggle = it => {
-    if (!has(it) && items.length >= feat.max) { toast(mt('n.p_full', { max: feat.max }), 'warn'); return; }
-    save(has(it) ? items.filter(x => x.id !== it.id) : [...items, it]);
+    if (!has(it.id) && items.length >= feat.max) { toast(mt('n.p_full', { max: feat.max }), 'warn'); return; }
+    save(has(it.id) ? items.filter(x => x.id !== it.id) : [...items, it]);
   };
-  const paintHits = () => hits.replaceChildren(...(!found ? [] : found.length ? found.map(it => {
-    const on = has(it), go = () => toggle(it);
-    // the whole row is the hit target (dev-guide); Enter / Space for the keyboard
-    return h('div', { class: `mail-hit${on ? ' on' : ''}`, role: 'button', tabindex: '0', title: on ? mt('n.p_remove') : '', onclick: go,
-      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } } },
-      pic(it, 160), h('div', { class: 'grow' }, h('div', { class: 'nm' }, it.title), h('div', { class: 'mail-hint' }, [it.code, ...(it.lines || [])].filter(Boolean).join(' · '))),
-      on ? h('span', { class: 'chip' }, mt('n.p_in')) : null);
-  }) : [mlHint(mt('n.p_nohit'))]));
+  const list = zw.selectList({
+    placeholder: mt('n.p_search'), isOn: has, pick: p => toggle(p.item),
+    search: async q => ((await api(`${MAIL_API}/newsletter/featured/search?q=${encodeURIComponent(q)}`)).items || [])
+      .map(it => ({ id: it.id, code: it.code, title: it.title, sub: (it.lines || []).join(' · '), image: it.image, item: it })),
+  });
   const paint = () => {
     count.textContent = items.length ? mt('n.p_count', { n: items.length, max: feat.max }) : mt('n.p_none');
-    grid.replaceChildren(...items.map(it => h('div', { class: 'scard' }, pic(it, 640),
+    grid.replaceChildren(...items.map(it => h('div', { class: 'scard' }, it.image ? coverImg({ src: thumb(it.image, 640), alt: '' }, noImg) : noImg(),
       h('div', { class: 'grow' }, h('div', { class: 'nm' }, it.title), it.code ? h('div', { class: 'mail-hint mono' }, it.code) : null, ...(it.lines || []).map(l => h('div', { class: 'mail-hint' }, l))),
       h('button', { class: 'btn sm', title: mt('n.p_remove'), 'aria-label': mt('n.p_remove'), onclick: () => toggle(it) }, '✕'))));
     grid.hidden = !items.length;
-    paintHits();
+    list.refresh();
   };
-  const search = async () => {
-    const my = ++seq;
-    const r = await api(`${MAIL_API}/newsletter/featured/search?q=${encodeURIComponent(q.value.trim())}`).catch(fail);
-    if (!r || my !== seq) return;
-    found = r.items || []; paintHits();
-  };
-  q.oninput = () => { clearTimeout(deb); deb = setTimeout(search, 250); };
-  paint(); search();
-  return { el: [mlP(mt('n.p_hint', { label: feat.label })), grid, mlRow(q, count), hits], ids: () => items.map(x => x.id) };
+  paint();
+  return { el: [mlP(mt('n.p_hint', { label: feat.label })), h('div', { class: 'mail-pickwrap' }, list.el, h('div', {}, count, grid))], ids: () => items.map(x => x.id) };
 }
 
 function mlNlWrite(sc, d) {
@@ -858,7 +845,7 @@ function mlNlWrite(sc, d) {
     }
     applyRow.replaceChildren();
     const since = w.started_epoch ? new Date(w.started_epoch * 1000).toISOString() : null;
-    if (running) prog.set({ running: true, since, detail: mt('w.running', { agent }), hint: mt('w.hint') });
+    if (running) prog.set({ running: true, since, expect: mlExpect(w.agent), detail: mt('w.running', { agent }), hint: mt('w.hint') });
     else if (w.state === 'done') {
       let done = localStorage.getItem('zw-mail-nl-applied') === appliedKey(w) || text.value.trim() === (w.text || '').trim();
       // a run started in this window lands in the text box by itself; any other waits for a click
@@ -943,7 +930,7 @@ function mlNlWrite(sc, d) {
   paintUnsubs(d.unsubs);
 
   steps.append(
-    pick ? mlSec(mt('n.products', { label: d.featured.label }), ...pick.el) : null,
+    pick ? (s => { s.classList.add('wide'); return s; })(mlSec(mt('n.products', { label: d.featured.label }), ...pick.el)) : null,
     mlSec(mt('n.brief'), brief, agentRow, prog.el, applyRow),
     mlSec(mt('n.editor'), subject, text, mlRow(chars, tdot, save), pLine),
     mlSec(mt('n.preview'), mlRow(pv), frame),
