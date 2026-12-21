@@ -25,10 +25,9 @@
 //!   {to, variant?} · GET /followup/templates?name= · POST /followup/templates/{name} · GET /followup/preview
 //!   · POST /followup/repair
 //! (feature overview) GET /overview
-//! (feature newsletter) GET /newsletter · GET|POST /newsletter/template · POST /newsletter/generate {brief, agent?,
-//!   featured?} · GET /newsletter/writer · POST /newsletter/writer/stop · POST /newsletter/preview {subject?, text,
-//!   featured?} · POST /newsletter/subject {subject} · GET /newsletter/featured/search?q= · POST /newsletter/featured
-//!   {ids} · POST /newsletter/check {subject, text, identity?, featured?} → digest · POST /newsletter/test {to, subject,
+//! (feature newsletter) GET /newsletter · POST /newsletter/generate {brief, agent?, featured?} · GET /newsletter/writer
+//!   · POST /newsletter/writer/stop · POST /newsletter/preview {subject?, text, featured?} · GET /newsletter/featured/search?q=
+//!   · POST /newsletter/check {subject, text, identity?, featured?} → digest · POST /newsletter/test {to, subject,
 //!   text, featured?} · POST /newsletter/send {subject, text, identity?, featured?, digest} (real send, detached)
 //!   · GET /newsletter/status · POST /newsletter/stop · POST /newsletter/unsub {email, remove?, note?}
 
@@ -592,22 +591,6 @@ async fn nl_get(State(s): State<St>) -> R {
     Ok(Json(v))
 }
 
-async fn nl_template(State(s): State<St>) -> R {
-    nl_on(&s)?;
-    let st = s.clone();
-    let mut v = blocking(move || st.host.db.read(newsletter::template)).await?;
-    v["ok"] = json!(true);
-    Ok(Json(v))
-}
-
-async fn nl_template_save(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
-    nl_on(&s)?;
-    let data = json_body(&h, &body)?;
-    let text = data["text"].as_str().unwrap_or("").to_string();
-    let st = s.clone();
-    blocking(move || st.host.db.write(|c| newsletter::save_template(c, &text))).await.map(Json)
-}
-
 /// `featured` of a request body: the picked item ids, in grid order.
 fn featured_arg(data: &Value) -> Vec<i64> {
     data["featured"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
@@ -668,20 +651,6 @@ async fn nl_featured_search(State(s): State<St>, Query(q): Query<BTreeMap<String
     Ok(Json(json!({"ok": true, "items": items})))
 }
 
-/// Save the pick `{ids}` (grid order); answers the picked items.
-async fn nl_featured_save(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
-    nl_on(&s)?;
-    let ids = featured_arg(&json_body(&h, &body)?);
-    let st = s.clone();
-    let items = blocking(move || {
-        let items = st.host.db.read(|c| newsletter::featured_items(c, &st.inst, &ids))?;
-        st.host.db.write(|c| newsletter::save_featured(c, &items.iter().map(|i| i.id).collect::<Vec<_>>()))?;
-        Ok(items)
-    })
-    .await?;
-    Ok(Json(json!({"ok": true, "items": items})))
-}
-
 /// The draft of a request body, its featured items loaded with their pictures.
 async fn nl_draft(s: &St, data: &Value) -> Result<newsletter::Draft, ApiError> {
     let g = |k: &str| data[k].as_str().unwrap_or("").to_string();
@@ -706,15 +675,6 @@ async fn nl_preview(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     let d = nl_draft(&s, &json_body(&h, &body)?).await?;
     let st = s.clone();
     blocking(move || st.host.db.read(|c| newsletter::preview(c, &st.inst, &d))).await.map(Json)
-}
-
-async fn nl_subject_save(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
-    nl_on(&s)?;
-    let data = json_body(&h, &body)?;
-    let subject = data["subject"].as_str().unwrap_or("").to_string();
-    let st = s.clone();
-    blocking(move || st.host.db.write(|c| newsletter::save_subject(c, &subject))).await?;
-    Ok(Json(json!({"ok": true})))
 }
 
 /// The confirmation step: recipient count, exclusions, rendered mail and the digest the send must carry.
@@ -832,14 +792,11 @@ pub fn router(st: St) -> Router {
         .route("/followup/repair", post(fu_repair))
         .route("/overview", get(overview))
         .route("/newsletter", get(nl_get))
-        .route("/newsletter/template", get(nl_template).post(nl_template_save))
         .route("/newsletter/generate", post(nl_generate))
         .route("/newsletter/writer", get(nl_writer))
         .route("/newsletter/writer/stop", post(nl_writer_stop))
-        .route("/newsletter/featured", post(nl_featured_save))
         .route("/newsletter/featured/search", get(nl_featured_search))
         .route("/newsletter/preview", post(nl_preview))
-        .route("/newsletter/subject", post(nl_subject_save))
         .route("/newsletter/check", post(nl_check))
         .route("/newsletter/test", post(nl_test))
         .route("/newsletter/send", post(nl_send))
