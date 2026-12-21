@@ -1,0 +1,812 @@
+/* TriebWerk Files page (crate mod-files, ADR 0024) — a page in the kernel shell at #files&r=<root>&p=<path>.
+   A lazy folder tree (one level per request) on the left, a folder or viewer pane on the right. Markdown, CSV and
+   code arrive as server-rendered HTML (/api/m/files/file); this file frames it, adds copy/zoom/reload controls and
+   the plain text editor (ADR 0039). Wiki-links are plain `#files&…` hrefs, so a click changes the hash and the
+   hashchange listener below opens the target (Back/Forward and reload land on the same file). No inline handlers,
+   no <script> (CSP script-src 'self'). */
+(function () {
+  'use strict';
+  zw.pages.files = { title: 'Files', icon: '📁', show: showFiles };
+
+  const F = {
+    roots: null,        // [{key,label,obsidian,writable,abs}]
+    home: null,         // {r, p} of TW_FILES_HOME: the file a bare #files opens (null = first root)
+    root: null,         // current root key
+    open: new Set(),    // expanded dirs of the current root ('' = root)
+    kids: new Map(),    // dir → entries (cache for this page visit)
+    file: null,         // current file path (null while a folder is shown)
+    folder: null,       // current folder path (null while a file is shown)
+    info: null,         // /file payload of the open file — its `kind` decides whether Edit is offered
+    edit: null,         // the open editor (see renderEditor), null while the read-only view shows (ADR 0039)
+    sel: null,          // selected tree path (keyboard)
+    h: '',              // current heading anchor (for the hashchange duplicate check)
+    l: 0,               // current line anchor (content search hit)
+    seq: 0,             // request sequence for the viewer (drop stale answers)
+    sort: 'newest',     // tree/folder sort preference (localStorage)
+    list: null, main: null, search: null, mode: 'name', modeBox: null, rootSel: null,
+  };
+  const EDITABLE = new Set(['markdown', 'code', 'text', 'csv']);   // /source answers for exactly these /file kinds
+  const SORTS = [['newest', 'Newest first'], ['name', 'Name A–Z'], ['modified', 'Modified'], ['size', 'Size']];
+  const SORT_KEY = 'zw-files-sort';
+  const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
+  const q = (o) => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v ?? '')}`).join('&');
+  const enc = s => encodeURIComponent(s).replace(/%2F/g, '/');
+  const addr = (r, p, hd, ln) => `#files&r=${encodeURIComponent(r)}${p ? '&p=' + enc(p) : ''}${hd ? '&h=' + encodeURIComponent(hd) : ''}${ln ? '&l=' + encodeURIComponent(ln) : ''}`;
+  const parent = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+  const splitPath = p => { const i = p.lastIndexOf('/'); return i < 0 ? { dir: '', name: p } : { dir: p.slice(0, i), name: p.slice(i + 1) }; };
+  const fmtSize = n => n == null ? '' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  const fmtTime = s => s ? new Date(s * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  const extOf = name => { const i = name.lastIndexOf('.'); return i <= 0 || i === name.length - 1 ? '' : name.slice(i + 1).toLowerCase(); };
+  const badgeFor = name => {
+    const ext = extOf(name);
+    if (!ext) return 'TXT';
+    if (ext === 'md' || ext === 'markdown') return 'MD';
+    if (ext === 'csv') return 'CSV';
+    if (ext === 'tsv') return 'TSV';
+    if (/^(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/.test(ext)) return 'IMG';
+    if (ext === 'pdf') return 'PDF';
+    return ext.toUpperCase().slice(0, 4);
+  };
+  const entryBadge = e => e.dir ? 'DIR' : badgeFor(e.name);
+  const qIcon = (name, ent) => ent?.dir ? 'DIR' : badgeFor(ent?.name || name);
+  /* plain fetch for reads: a 404 is an answer here ("not viewable"), not an error toast */
+  const get = (path, o) => fetch(`/api/m/files/${path}?${q(o)}`).then(r => r.ok ? r.json() : r.status === 401 ? api('/api/meta') : null).catch(() => null);
+  /* plain fetch for the write too: a 409 carries the sha the conflict bar needs, which kernel api() would only
+     bury in a thrown Error. `x-csrf` is the header auth_mw demands on every non-GET (tower-web ADR 0007). */
+  const putJson = (o, body) => fetch(`/api/m/files/file?${q(o)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'x-csrf': M?.csrf || '' },
+    body: JSON.stringify(body),
+  }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) })).catch(() => ({ status: 0, body: {} }));
+
+  function css() {
+    if (!document.getElementById('fv-style')) document.head.append(h('link', { id: 'fv-style', rel: 'stylesheet', href: '/api/m/files/style.css' }));
+  }
+
+  function hashArgs() {
+    const v = new URLSearchParams(location.hash.slice(1));
+    const abs = v.get('a');
+    if (abs) return fromAbs(abs);
+    const ln = parseInt(v.get('l') || '0', 10);
+    return { r: v.get('r'), p: v.get('p') || '', h: v.get('h') || '', l: Number.isFinite(ln) && ln > 0 ? ln : 0 };
+  }
+
+  /** `#files&a=<absolute path>` (a terminal link via tw-desktop's triebwerk://open): the deepest root holding the
+   *  path. Under no root → `r: null`, which opens the home file like a bare #files. */
+  function fromAbs(abs) {
+    const root = (F.roots || []).filter(x => abs.startsWith(x.abs + '/')).sort((x, y) => y.abs.length - x.abs.length)[0];
+    return { r: root ? root.key : null, p: root ? abs.slice(root.abs.length + 1) : '', h: '', l: 0 };
+  }
+
+  async function showFiles() {
+    // read the address before anything rewrites it: closing the detail panel replaceStates the
+    // record address back, and the roots fetch below yields to that — a wiki-link click would
+    // otherwise land on the root's start folder instead of the linked file
+    const a = hashArgs();
+    if (S.detail || $('#detail').classList.contains('open')) closeDetail();
+    S.review = true; S.page = 'files'; S.start = false; S.hist = false; S.doc = null; renderSide();
+    css();
+    pageTitle('files'); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+    const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
+    F.edit = null; F.file = null; F.folder = null; F.info = null;   // a page (re)show replaces the pane
+    if (!F.roots) { const rv = await get('roots', {}); F.roots = rv?.roots || []; F.home = rv?.home || null; }
+    v.innerHTML = '';
+    if (!F.roots.length) { v.append(h('div', { class: 'fv-note' }, 'No roots configured (TW_FILES_ROOTS).')); return; }
+    // a bare #files (nav click, first open, reload of that address) opens the home file, not an empty pane
+    if (!a.r && F.home && F.roots.some(r => r.key === F.home.r)) { a.r = F.home.r; a.p = F.home.p; a.h = ''; a.l = 0; }
+    if (!a.r || !F.roots.some(r => r.key === a.r)) a.r = F.root && F.roots.some(r => r.key === F.root) ? F.root : F.roots[0].key;
+    const hsh = addr(a.r, a.p, a.h, a.l);
+    if (location.hash !== hsh) pageHash(hsh);
+    frame(v);
+    await go(a.r, a.p, a.h, a.l);
+  }
+
+  function frame(v) {
+    const sel = h('select', { title: 'Root', 'aria-label': 'Root', onchange: async e => {
+      const to = e.target.value;
+      if (await guardLeave(`Switching to root "${to}"`)) location.hash = addr(to, '');
+      else e.target.value = F.root;
+    } },
+      ...F.roots.map(r => h('option', { value: r.key, title: r.label }, `${r.key} — ${r.label}`)));
+    F.rootSel = sel;
+    const homeBtn = F.home ? h('button', { type: 'button', class: 'btn sm', title: `Open the home file (${F.home.p})`, onclick: () => { location.hash = addr(F.home.r, F.home.p); } }, 'Home') : null;
+    const refreshBtn = h('button', { type: 'button', class: 'btn sm', title: 'Reload the folder tree', 'aria-label': 'Reload folder tree', onclick: () => refreshTree() }, '↻');
+    F.mode = 'name';
+    F.search = h('input', { type: 'search', class: 'fv-search', placeholder: 'Filter file names…', title: 'Filter file names in this root (Enter: content search)', oninput: onSearch, onkeydown: searchKeys });
+    F.modeBox = h('input', { type: 'checkbox', onchange: e => setMode(e.target.checked ? 'text' : 'name') });
+    F.modeBox.checked = false;
+    const modeBtn = h('label', { class: 'fv-mode', title: 'Search inside file contents (full text)' }, F.modeBox, h('span', {}, 'Search contents'));
+    const sortSel = h('select', { class: 'fv-sort', title: 'Sort folders and files', 'aria-label': 'Sort folders and files', onchange: e => {
+      F.sort = e.target.value;
+      localStorage.setItem(SORT_KEY, F.sort);
+      renderTree();
+      if (F.file === null && F.folder != null) showFolder(F.root, F.folder);
+    } }, ...SORTS.map(([value, label]) => h('option', { value }, label)));
+    if (!SORTS.some(([value]) => value === F.sort)) F.sort = 'newest';
+    sortSel.value = F.sort;
+    F.list = h('div', { class: 'fv-list', tabindex: '0', role: 'tree', 'aria-label': 'Folders and files', onkeydown: treeKeys });
+    F.main = h('div', { class: 'fv-main' });
+    v.append(h('div', { class: 'fv' },
+      h('div', { class: 'fv-tree' },
+        h('div', { class: 'fv-tools' },
+          h('div', { class: 'fv-rootrow' }, sel, homeBtn, refreshBtn),
+          F.search,
+          h('div', { class: 'fv-toolrow' }, modeBtn, sortSel)),
+        F.list),
+      F.main));
+  }
+
+  /** Sort one folder level: directories first, then by the chosen preference (name/number-aware tie break). */
+  function sortEntries(list) {
+    const mode = F.sort;
+    const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    return [...list].sort((a, b) => {
+      const d = (b.dir ? 1 : 0) - (a.dir ? 1 : 0);
+      if (d) return d;
+      if (mode === 'name') return byName(a, b);
+      if (mode === 'modified') return ((b.mtime || 0) - (a.mtime || 0)) || byName(a, b);
+      if (mode === 'size') return ((b.size || 0) - (a.size || 0)) || byName(a, b);
+      return ((b.created || b.mtime || 0) - (a.created || a.mtime || 0)) || byName(a, b);
+    });
+  }
+
+  /** Open root `r` at path `p`: a file opens in the viewer, a folder in the folder pane (and expands its tree). */
+  async function go(r, p, hd, l) {
+    p = (p || '').replace(/^\/+|\/+$/g, '');
+    if (r !== F.root) {
+      F.root = r; F.open = new Set(['']); F.kids = new Map();
+      F.file = null; F.folder = null; F.info = null; F.edit = null; F.h = ''; F.l = 0; F.sel = null;
+      if (F.search) { clearTimeout(sTimer); sSeq++; F.search.value = ''; setMode('name', false); }
+    }
+    if (F.rootSel) F.rootSel.value = r;
+    // expand every ancestor of the target so the tree shows where we are
+    const parts = p ? p.split('/') : [];
+    for (let i = 0; i < parts.length; i++) F.open.add(parts.slice(0, i).join('/'));
+    await Promise.all([...F.open].map(d => loadDir(d)));
+    // the parent listing (loaded above) says whether the target is a folder
+    const ent = p ? (F.kids.get(parent(p))?.entries || []).find(e => e.path === p) : null;
+    if (p === '' || ent?.dir) {
+      if (p) { F.open.add(p); await loadDir(p); }
+      F.sel = p || null;
+      renderTree();
+      await showFolder(r, p);
+      return;
+    }
+    F.sel = p || null;
+    renderTree();
+    if (p) await openFile(r, p, hd, l); else await showFolder(r, p);
+  }
+
+  async function loadDir(dir, force = false) {
+    if (!force && F.kids.has(dir)) return F.kids.get(dir);
+    const r = F.root;
+    const t = await get('tree', { r, p: dir });
+    if (r !== F.root) return null;
+    const out = t || { entries: [], more: 0, path: dir };
+    F.kids.set(dir, out);
+    return out;
+  }
+
+  /** Flat list of visible rows (depth-first over expanded dirs). */
+  function rows() {
+    const out = [];
+    const walk = (dir, depth) => {
+      const t = F.kids.get(dir); if (!t) return;
+      for (const e of sortEntries(t.entries)) {
+        out.push({ e, depth });
+        if (e.dir && F.open.has(e.path)) walk(e.path, depth + 1);
+      }
+      if (t.more) out.push({ more: t.more, depth });
+    };
+    walk('', 0);
+    return out;
+  }
+
+  /** Pipette (Q) on a tree row / folder row / search hit / the open path: a kernel `link` payload (tower-core
+   *  v0.8.27). The clipboard still gets the absolute path on the Tower (`path:line` for a content hit) — paste it
+   *  straight into a terminal; a click on a quickbar slot then binds the page address `#files&r=<root>&p=<path>`,
+   *  so the slot (or its 1–8 key) reopens that file or folder. Root without `abs` → no payload. */
+  function qPath(rel, line, ent) {
+    const abs = F.roots.find(r => r.key === F.root)?.abs; if (!abs) return null;
+    const name = rel.slice(rel.lastIndexOf('/') + 1) || F.root;
+    const full = rel ? `${abs}/${rel}` : abs;
+    return qPay({ k: 'link', href: addr(F.root, rel, '', line), t: name, i: qIcon(name, ent), tok: `${full}${line ? ':' + line : ''}` });
+  }
+
+  function renderTree() {
+    if (!F.list || (F.search?.value || '').trim().length >= 2) return;
+    const frag = document.createDocumentFragment();
+    const rs = rows();
+    if (!rs.length) frag.append(h('div', { class: 'fv-empty' }, 'Empty folder'));
+    for (const { e, depth, more } of rs) {
+      if (more) { frag.append(h('div', { class: 'fv-more', style: `padding-left:${12 + depth * 14}px` }, `… ${more} more`)); continue; }
+      const isOpen = e.dir && F.open.has(e.path);
+      frag.append(h('div', {
+        class: `fv-row${e.path === F.sel ? ' sel' : ''}${e.ignored ? ' ign' : ''}`,
+        'data-p': e.path, 'data-q': qPath(e.path, 0, e),
+        role: 'treeitem', 'aria-level': depth + 1, 'aria-selected': e.path === F.sel ? 'true' : 'false',
+        ...(e.dir ? { 'aria-expanded': isOpen ? 'true' : 'false' } : {}),
+        style: `padding-left:${8 + depth * 14}px`,
+        title: `${e.path}${e.size != null ? ' · ' + fmtSize(e.size) : ''}${e.ignored ? ' · gitignored' : ''}${e.link ? ' · symlink' : ''}${e.dir ? ' · double-click to open folder' : ''}`,
+        onclick: ev => { ev.preventDefault(); F.sel = e.path; e.dir ? toggle(e.path) : (location.hash = addr(F.root, e.path)); },
+        ondblclick: e.dir ? ev => { ev.preventDefault(); location.hash = addr(F.root, e.path); } : null,
+      }, h('span', { class: 'tw' }, e.dir ? (isOpen ? '▾' : '▸') : ''),
+        h('span', { class: 'fvi' }, entryBadge(e)),
+        h('span', { class: 'nm' }, e.name)));
+    }
+    F.list.replaceChildren(frag);
+    F.list.querySelector('.fv-row.sel')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function toggle(p) {
+    if (F.open.has(p)) F.open.delete(p); else { F.open.add(p); await loadDir(p); }
+    renderTree();
+  }
+
+  function move(d) {
+    const rs = rows().filter(x => x.e);
+    if (!rs.length) return;
+    const i = rs.findIndex(x => x.e.path === F.sel);
+    const n = i < 0 ? (d > 0 ? 0 : rs.length - 1) : Math.max(0, Math.min(rs.length - 1, i + d));
+    F.sel = rs[n].e.path;
+    renderTree();
+  }
+
+  function treeKeys(ev) {
+    if ((F.search?.value || '').trim().length >= 2) return hitKeys(ev);
+    const cur = rows().find(x => x.e && x.e.path === F.sel)?.e;
+    switch (ev.key) {
+      case 'ArrowDown': move(1); break;
+      case 'ArrowUp': move(-1); break;
+      case 'ArrowRight': if (cur?.dir && !F.open.has(cur.path)) toggle(cur.path); else move(1); break;
+      case 'ArrowLeft':
+        if (cur?.dir && F.open.has(cur.path)) toggle(cur.path);
+        else if (cur && parent(cur.path) !== '') { F.sel = parent(cur.path); renderTree(); }
+        break;
+      case 'Home': if (cur) { F.sel = rows().find(x => x.e)?.e.path || F.sel; renderTree(); } break;
+      case 'End': { const last = rows().filter(x => x.e).pop()?.e; if (last) { F.sel = last.path; renderTree(); } break; }
+      case 'Enter': if (cur) cur.dir ? toggle(cur.path) : (location.hash = addr(F.root, cur.path)); break;
+      default: return;
+    }
+    ev.preventDefault();
+  }
+
+  async function refreshTree() {
+    F.open.add('');
+    await Promise.all([...F.open].map(d => loadDir(d, true)));
+    renderTree();
+    if (F.file === null && F.folder != null) await showFolder(F.root, F.folder, true);
+  }
+
+  // ── search ────────────────────────────────────────────────────────────────────────────────────
+  let sTimer = null, sSeq = 0;
+  function setMode(mode, rerun = true) {
+    F.mode = mode === 'text' ? 'text' : 'name';
+    if (F.modeBox) F.modeBox.checked = F.mode === 'text';
+    if (F.search) {
+      F.search.placeholder = F.mode === 'text' ? 'Search file contents…' : 'Filter file names…';
+      F.search.title = F.mode === 'text' ? 'Full-text search in this root (min. 2 characters)' : 'Filter file names in this root (Enter: content search)';
+    }
+    if (!rerun) return;
+    const val = (F.search?.value || '').trim();
+    if (val.length >= 2) runSearch(); else renderTree();
+  }
+  function onSearch() {
+    clearTimeout(sTimer);
+    const val = (F.search?.value || '').trim();
+    if (val.length < 2) { sSeq++; renderTree(); return; }
+    sTimer = setTimeout(runSearch, F.mode === 'text' ? 400 : 150);
+  }
+  function searchKeys(ev) {
+    const val = (F.search?.value || '').trim();
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (val.length >= 2) {
+        if (F.mode !== 'text') setMode('text', false);
+        runSearch();
+      }
+      return;
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      clearTimeout(sTimer); sSeq++;
+      F.search.value = '';
+      setMode('name', false);
+      renderTree();
+      return;
+    }
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      F.list.focus();
+      if (val.length >= 2) hitStep(1); else move(1);
+    }
+  }
+  function highlightMatch(text, qs) {
+    const frag = document.createDocumentFragment();
+    const hay = text.toLowerCase(), needle = qs.toLowerCase();
+    let i = 0;
+    if (needle) {
+      for (;;) {
+        const j = hay.indexOf(needle, i);
+        if (j < 0) break;
+        if (j > i) frag.append(text.slice(i, j));
+        frag.append(h('mark', {}, text.slice(j, j + needle.length)));
+        i = j + needle.length;
+      }
+    }
+    if (i < text.length) frag.append(text.slice(i));
+    return frag;
+  }
+  async function runSearch() {
+    const qs = (F.search?.value || '').trim();
+    if (qs.length < 2) { renderTree(); return; }
+    const my = ++sSeq;
+    F.list.replaceChildren(h('div', { class: 'fv-empty' }, F.mode === 'text' ? 'Searching contents…' : 'Filtering…'));
+    const r = await get('search', { r: F.root, q: qs, mode: F.mode });
+    if (my !== sSeq) return;
+    const hits = r?.hits || [];
+    const frag = document.createDocumentFragment();
+    if (!hits.length) frag.append(h('div', { class: 'fv-empty' }, r?.error || 'No matches'));
+    hits.forEach((x, i) => {
+      const { dir, name } = splitPath(x.path);
+      const hp = h('div', { class: 'hp' },
+        h('span', { class: 'fvi' }, badgeFor(name)),
+        dir ? h('span', { class: 'hdir' }, `${dir}/`) : null,
+        h('b', { class: 'hname' }, name),
+        x.line ? h('span', { class: 'hlno' }, `:${x.line}`) : null);
+      frag.append(h('div', {
+        class: `fv-hit${i === 0 ? ' sel' : ''}`, 'data-p': x.path, 'data-l': x.line || 0,
+        'data-q': qPath(x.path, x.line),
+        onclick: () => { location.hash = addr(F.root, x.path, '', x.line || 0); },
+      }, hp, x.text ? h('div', { class: 'ht' }, highlightMatch(x.text, qs)) : null));
+    });
+    if (r?.truncated) frag.append(h('div', { class: 'fv-more' }, 'Showing the first 200 matches — refine the query'));
+    F.list.replaceChildren(frag);
+  }
+  function hitStep(d) {
+    const hs = [...F.list.querySelectorAll('.fv-hit')]; if (!hs.length) return;
+    let i = hs.findIndex(x => x.classList.contains('sel'));
+    i = i < 0 ? (d > 0 ? 0 : hs.length - 1) : Math.max(0, Math.min(hs.length - 1, i + d));
+    hs.forEach(x => x.classList.remove('sel'));
+    hs[i].classList.add('sel');
+    hs[i].scrollIntoView({ block: 'nearest' });
+  }
+  function hitKeys(ev) {
+    const hs = [...F.list.querySelectorAll('.fv-hit')]; if (!hs.length) return;
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      hitStep(ev.key === 'ArrowDown' ? 1 : -1);
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const el = hs.find(x => x.classList.contains('sel')) || hs[0];
+      location.hash = addr(F.root, el.dataset.p, '', +el.dataset.l || 0);
+    }
+  }
+
+  // ── folder view ────────────────────────────────────────────────────────────────────────────────
+  async function showFolder(r, dir, force = false) {
+    const my = ++F.seq;
+    F.file = null; F.folder = dir; F.info = null; F.edit = null; F.h = ''; F.l = 0;
+    if (F.search && (F.search.value || '').trim().length >= 2) { clearTimeout(sTimer); sSeq++; F.search.value = ''; setMode('name', false); }
+    F.sel = dir || null;
+    renderTree();
+    const t = await loadDir(dir, force);
+    if (my !== F.seq || r !== F.root) return;
+    if (force) renderTree();
+    renderFolderView(r, dir, sortEntries(t?.entries || []), t?.more || 0);
+  }
+
+  function pathCrumb(r, p, isFile) {
+    const root = F.roots.find(x => x.key === r);
+    const parts = p ? p.split('/') : [];
+    const kids = [];
+    const sep = () => kids.push(h('span', { class: 'sep' }, '/'));
+    if (!parts.length) {
+      kids.push(h('b', {}, root?.key || r));
+    } else {
+      kids.push(h('a', { href: addr(r, ''), title: root?.label || r }, root?.key || r));
+      for (let i = 0; i < parts.length; i++) {
+        const seg = parts[i];
+        const last = i === parts.length - 1;
+        sep();
+        if (last) kids.push(h('b', {}, seg));
+        else kids.push(h('a', { href: addr(r, parts.slice(0, i + 1).join('/')), title: parts.slice(0, i + 1).join('/') }, seg));
+      }
+    }
+    const abs = root ? (p ? `${root.abs}/${p}` : root.abs) : p;
+    return h('div', { class: 'fp', title: abs, 'data-q': qPath(p, 0, p ? { dir: !isFile } : { dir: true }) }, ...kids);
+  }
+
+  function renderFolderView(r, dir, entries, more) {
+    const root = F.roots.find(x => x.key === r);
+    const abs = root ? (dir ? `${root.abs}/${dir}` : root.abs) : dir;
+    let dirs = 0; for (const e of entries) if (e.dir) dirs++;
+    const files = entries.length - dirs;
+    const counts = [];
+    if (dirs) counts.push(`${dirs} folder${dirs === 1 ? '' : 's'}`);
+    if (files) counts.push(`${files} file${files === 1 ? '' : 's'}`);
+    if (!entries.length) counts.push('Empty');
+    if (more) counts.push(`+${more} more`);
+    const head = h('div', { class: 'fv-head' },
+      pathCrumb(r, dir, false),
+      h('span', { class: 'meta' }, counts.join(' · ')),
+      h('button', { type: 'button', class: 'btn sm', title: 'Reload this folder', onclick: () => showFolder(F.root, F.folder, true) }, '↻'),
+      root ? h('button', { type: 'button', class: 'btn sm', title: 'Copy the absolute folder path', onclick: () => copyToClipboard(abs, 'Path copied') }, 'Copy path') : null);
+    let content;
+    if (!entries.length) {
+      content = h('div', { class: 'fv-empty' }, 'This folder is empty.');
+    } else {
+      const openEntry = e => { location.hash = addr(F.root, e.path); };
+      const trs = entries.map(e => h('tr', {
+        class: `fvf-row${e.ignored ? ' ign' : ''}`, tabindex: '0', 'data-p': e.path, 'data-q': qPath(e.path, 0, e),
+        title: `${e.path}${e.size != null ? ' · ' + fmtSize(e.size) : ''}${e.ignored ? ' · gitignored' : ''}${e.link ? ' · symlink' : ''}`,
+        onclick: () => openEntry(e),
+        onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openEntry(e); } },
+      },
+        h('td', { class: 'fvf-n' }, h('div', { class: 'fvf-namewrap' }, h('span', { class: 'fvi' }, entryBadge(e)), h('span', { class: 'fvf-name' }, e.name))),
+        h('td', { class: 'fvf-s' }, e.dir ? '—' : fmtSize(e.size)),
+        h('td', { class: 'fvf-m' }, fmtTime(e.mtime))));
+      content = h('table', { class: 'fvf' },
+        h('thead', {}, h('tr', {}, h('th', { class: 'fvf-n' }, 'Name'), h('th', { class: 'fvf-s' }, 'Size'), h('th', { class: 'fvf-m' }, 'Modified'))),
+        h('tbody', {}, ...trs));
+      if (more) content.append(h('div', { class: 'fv-more' }, `… ${more} more entries in this folder`));
+    }
+    viewer(h('div', {}, head, h('div', { class: 'fv-body fv-folderbody' }, content)));
+    F.main.scrollTop = 0;
+  }
+
+  // ── viewer ────────────────────────────────────────────────────────────────────────────────────
+  function viewer(node) {
+    if (!F.main) return;
+    F.main.replaceChildren(node || h('div', { class: 'fv-note' }, 'Pick a file on the left.'));
+  }
+
+  async function reloadFile() {
+    const f = F.info;
+    if (!f) return;
+    await openFile(f.root, f.path, F.h, F.l);
+  }
+
+  function decorateMarkdown(root) {
+    for (const pre of [...root.querySelectorAll('pre.sy-code')]) {
+      const wrap = h('div', { class: 'fv-codewrap' });
+      const lang = pre.dataset.lang || '';
+      const bar = h('div', { class: 'fv-codebar' },
+        h('span', { class: 'fv-codelang' }, lang || 'code'),
+        h('button', { type: 'button', class: 'btn sm', title: 'Copy this code block', onclick: () => copyToClipboard((pre.textContent || '').replace(/\n$/, ''), 'Code copied') }, 'Copy'));
+      pre.replaceWith(wrap);
+      wrap.append(bar, pre);
+    }
+  }
+
+  function hexView(f) {
+    if (!f.hex?.length) return null;
+    const rows = f.hex.map(r => h('tr', {}, h('td', { class: 'ho' }, r.offset), h('td', { class: 'hb' }, r.bytes), h('td', { class: 'ha' }, r.ascii)));
+    return h('div', { class: 'fv-hex' },
+      h('div', { class: 'fv-hexhead' }, f.hex_truncated ? 'First 256 bytes' : 'Preview'),
+      h('table', { class: 'hexv' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Offset'), h('th', {}, 'Bytes'), h('th', {}, 'ASCII'))),
+        h('tbody', {}, ...rows)));
+  }
+
+  function imageView(f, name) {
+    const img = h('img', { class: 'fv-img', alt: name });
+    const zoomLbl = h('span', { class: 'fv-zoomlbl' }, '');
+    const dim = h('span', { class: 'fv-dim' }, '');
+    const wrap = h('div', { class: 'fv-imgwrap' });
+    let nw = 0, fitScale = 1, scale = 1;
+    const apply = () => {
+      if (!nw) return;
+      img.style.width = `${Math.max(1, Math.round(nw * scale))}px`;
+      zoomLbl.textContent = `${Math.round(scale * 100)}%`;
+    };
+    const fit = () => {
+      if (!nw) return;
+      const avail = Math.max(80, wrap.clientWidth - 24);
+      fitScale = Math.min(1, avail / nw);
+      scale = fitScale;
+      apply();
+    };
+    const actual = () => { if (!nw) return; scale = 1; apply(); };
+    const zoomBy = d => {
+      if (!nw) return;
+      scale = Math.max(0.1, Math.min(8, scale * d));
+      apply();
+    };
+    const ready = () => {
+      if (!img.naturalWidth) return;
+      nw = img.naturalWidth;
+      dim.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
+      fit();
+    };
+    img.addEventListener('load', ready);
+    img.addEventListener('error', () => { wrap.replaceChildren(h('div', { class: 'fv-note' }, 'The image could not be displayed.')); });
+    img.src = f.raw;
+    wrap.append(img);
+    const bar = h('div', { class: 'fv-imgbar' },
+      h('button', { type: 'button', class: 'btn sm', title: 'Fit the image to the pane', onclick: fit }, 'Fit'),
+      h('button', { type: 'button', class: 'btn sm', title: 'Show at 100%', onclick: actual }, '1:1'),
+      h('button', { type: 'button', class: 'btn sm', title: 'Zoom out', 'aria-label': 'Zoom out', onclick: () => zoomBy(1 / 1.25) }, '−'),
+      zoomLbl,
+      h('button', { type: 'button', class: 'btn sm', title: 'Zoom in', 'aria-label': 'Zoom in', onclick: () => zoomBy(1.25) }, '+'),
+      h('span', { class: 'grow' }), dim);
+    return {
+      body: h('div', { class: 'fv-imgview' }, bar, wrap),
+      mount: () => { if (img.complete && img.naturalWidth) ready(); },
+    };
+  }
+
+  function scrollToLine(line) {
+    const code = F.main.querySelector('.codev .sy-code'); if (!code) return;
+    const cs = getComputedStyle(code);
+    const lh = parseFloat(cs.lineHeight) || 18;
+    const pad = parseFloat(cs.paddingTop) || 8;
+    const top = code.getBoundingClientRect().top - F.main.getBoundingClientRect().top + F.main.scrollTop + pad + (line - 1) * lh;
+    F.main.scrollTop = Math.max(0, top - 70);
+  }
+
+  async function openFile(r, p, hd, l) {
+    const my = ++F.seq;
+    F.file = p; F.folder = null; F.h = hd || ''; F.l = l || 0;
+    F.edit = null; F.info = null;   // the viewer replaces whatever pane was there
+    viewer(waitBox());
+    const f = await get('file', { r, p });
+    if (my !== F.seq) return;
+    if (!f) {
+      viewer(h('div', { class: 'fv-note' }, `Not found or not viewable: ${p}`));
+      return;
+    }
+    F.info = f;
+    const root = F.roots.find(x => x.key === r);
+    const meta = [f.lang, f.lines != null ? `${f.lines} lines` : null, fmtSize(f.size), fmtTime(f.mtime)].filter(Boolean).join(' · ');
+    const metaEl = h('span', { class: 'meta' }, meta);
+    if (f.created || f.mtime) metaEl.title = [f.created ? `Created ${fmtTime(f.created)}` : '', f.mtime ? `Modified ${fmtTime(f.mtime)}` : ''].filter(Boolean).join(' · ');
+    const head = h('div', { class: 'fv-head' },
+      pathCrumb(r, f.path, true),
+      metaEl,
+      h('button', { type: 'button', class: 'btn sm', title: 'Reload this file from disk', 'aria-label': 'Reload file', onclick: () => reloadFile() }, '↻'),
+      root?.writable && EDITABLE.has(f.kind) ? h('button', { type: 'button', class: 'btn sm primary', title: 'Edit the source here; ⌘S / Ctrl+S or Enter writes it back (ADR 0039)', onclick: () => startEdit() }, 'Edit') : null,
+      root?.obsidian ? h('a', { class: 'btn sm', href: `obsidian://open?vault=cmd-center&file=${encodeURIComponent(f.path.replace(/\.md$/, ''))}`, title: 'Open the file in Obsidian (edit it there)' }, 'Open in Obsidian') : null,
+      ['markdown', 'code', 'text', 'csv', 'image', 'pdf'].includes(f.kind) ? h('a', { class: 'btn sm', href: f.raw, target: '_blank', rel: 'noopener', title: 'Open the file itself in a new tab' }, 'Open raw') : null,
+      h('button', { type: 'button', class: 'btn sm', title: 'Copy the absolute path on the Tower', onclick: () => copyToClipboard(f.abs, 'Path copied') }, 'Copy path'));
+    let body, mount = null;
+    switch (f.kind) {
+      case 'markdown': {
+        const fm = f.frontmatter?.length ? h('div', { class: 'fm' }, h('table', {}, ...f.frontmatter.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', { html: v }))))) : null;
+        const md = h('div', { class: 'mdv', html: f.html });
+        decorateMarkdown(md);
+        body = h('div', {}, fm, md);
+        break;
+      }
+      case 'code': case 'text': case 'csv':
+        body = h('div', { html: f.html });
+        break;
+      case 'image': {
+        const iv = imageView(f, f.name);
+        body = iv.body; mount = iv.mount;
+        break;
+      }
+      case 'pdf':
+        body = h('div', { class: 'fv-panel' },
+          h('div', { class: 'fv-paneltitle' }, f.name),
+          h('div', { class: 'muted' }, `PDF document · ${fmtSize(f.size)}`),
+          h('a', { class: 'btn primary', href: f.raw, target: '_blank', rel: 'noopener' }, 'Open PDF in a new tab'));
+        break;
+      case 'too_large':
+        body = h('div', { class: 'fv-panelwrap' },
+          h('div', { class: 'fv-note' }, `Too large to show here (${fmtSize(f.size)}).`),
+          hexView(f));
+        break;
+      default:
+        body = h('div', { class: 'fv-panelwrap' },
+          h('div', { class: 'fv-note' }, `Binary file — not shown as text (${fmtSize(f.size)}).`),
+          hexView(f));
+    }
+    viewer(h('div', {}, head, h('div', { class: 'fv-body' }, body)));
+    F.main.scrollTop = 0;
+    if (mount) mount();
+    if (hd) {
+      const t = F.main.querySelector(`#h-${CSS.escape(hd)}`);
+      if (t) { t.scrollIntoView({ block: 'start' }); t.classList.add('hl-target'); }
+    } else if (l && ['code', 'text'].includes(f.kind)) {
+      scrollToLine(l);
+    }
+  }
+
+  // ── editor (ADR 0039: writable roots, existing files, sha256 base) ─────────────────────────────
+  const dirty = () => !!F.edit?.ta && F.edit.ta.value !== F.edit.base;
+  const say = (e, text, kind) => { if (e.status.isConnected) { e.status.textContent = text; e.status.className = `st${kind ? ' ' + kind : ''}`; } };
+
+  /** Ask before an action throws away unsaved text; true = the action may go ahead (editor dropped). */
+  async function guardLeave(what) {
+    if (!F.edit) return true;
+    if (!dirty()) { F.edit = null; return true; }
+    const ok = await ask(`${what} discards your unsaved changes in ${F.edit.name}.`, 'Discard', true);
+    if (ok) F.edit = null;
+    return ok;
+  }
+
+  async function startEdit() {
+    const cur = F.info;
+    if (!cur) return;
+    const s = await get('source', { r: cur.root, p: cur.path });
+    if (!s) { viewer(h('div', { class: 'fv-note' }, `No editable source for ${cur.path} — the editor takes UTF-8 text up to 2 MB on a writable root.`)); return; }
+    renderEditor(s);
+  }
+
+  function refreshParent(p) {
+    const par = parent(p);
+    F.kids.delete(par);
+    loadDir(par).then(() => renderTree()).catch(() => {});
+  }
+
+  /** A plain full-height monospace <textarea> over the source: no editor library, no transformation of what is
+   *  written back. The save base is the sha256 the server handed out; the bytes on disk must still match it.
+   *  The address keeps pointing at the file (&p=...), so a reload lands on the file, not on unsaved text. */
+  function renderEditor(s) {
+    const name = s.path.split('/').pop();
+    const mark = h('span', { class: 'dirty', hidden: true }, 'unsaved');
+    const status = h('span', { class: 'st' }, 'Ready');
+    const pos = h('span', { class: 'pos' }, '');
+    const ta = h('textarea', {
+      class: 'fv-edit', spellcheck: 'false', wrap: F.info?.kind === 'code' ? 'off' : 'soft',
+      'aria-label': `Source of ${s.path}`, oninput: changed, onclick: place, onkeyup: place,
+    });
+    ta.value = s.text;   // the browser hands a textarea's value back with LF endings, whatever the file had
+    const bar = h('div', { class: 'fv-conflict', hidden: true });
+    const saveBtn = h('button', { type: 'button', class: 'btn sm primary', title: 'Write the file on the Tower (⌘S / Ctrl+S, or Enter)', disabled: true, onclick: () => saveEdit(false) }, 'Save');
+    const cancelBtn = h('button', { type: 'button', class: 'btn sm', title: 'Back to the view (Esc)', onclick: () => leaveEdit() }, 'Cancel');
+    const e = { r: s.root, p: s.path, name, sha: s.sha, eol: s.eol, base: s.text, disk: null, busy: false, ta, mark, status, bar, saveBtn };
+    const box = h('div', { class: 'fved' },
+      h('div', { class: 'fv-head' },
+        h('div', { class: 'fp', title: F.info?.abs || s.path, 'data-q': qPath(s.path) }, parent(s.path) ? `${parent(s.path)}/` : '', h('b', {}, name), ' ', mark),
+        h('span', { class: 'meta' }, `${s.eol === 'crlf' ? 'CRLF' : 'LF'} · ${fmtSize(s.size)}`),
+        status, saveBtn, cancelBtn),
+      bar, ta,
+      h('div', { class: 'fv-edit-foot' }, pos, h('span', { class: 'grow' }),
+        h('span', { class: 'hint' }, 'Enter saves · Shift+Enter newline · Esc closes')));
+    box.addEventListener('keydown', editKeys);
+    F.main.replaceChildren(box);
+    F.main.scrollTop = 0;
+    F.edit = e;                // after the swap: openFile() and showFiles() clear it
+    ta.selectionStart = ta.selectionEnd = 0;
+    ta.scrollTop = 0;
+    ta.focus();
+    place();
+
+    function changed() {
+      const d = ta.value !== e.base;
+      e.mark.hidden = !d;
+      e.saveBtn.disabled = !d || e.busy;
+      say(e, d ? 'Unsaved changes' : 'Ready', d ? 'warn' : '');
+      if (e.bar && !e.bar.hidden) { e.bar.hidden = true; e.bar.textContent = ''; }
+    }
+    function place() {
+      const start = ta.selectionStart || 0;
+      const upTo = ta.value.slice(0, start).split('\n');
+      const selLen = Math.abs((ta.selectionEnd || 0) - start);
+      pos.textContent = `Ln ${upTo.length}, Col ${upTo[upTo.length - 1].length + 1}${selLen ? ` · ${selLen} selected` : ''}`;
+    }
+  }
+
+  /** Keys inside the editor. ⌘S / Ctrl+S saves from anywhere in it (the browser's own save-page dialog is the
+   *  wrong answer here); Enter saves, Shift+Enter inserts a newline (Philip, 2026-12-04); Esc closes it. Plain
+   *  S stays the kernel's: WASD hold-to-scroll is inert inside a textarea and no kernel binding owns 's'
+   *  (keys.js), so the keystroke reaches the file untouched. */
+  function editKeys(ev) {
+    const e = F.edit;
+    if (!e) return;
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 's') { ev.preventDefault(); ev.stopPropagation(); saveEdit(false); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); leaveEdit(); return; }
+    if (ev.target !== e.ta) return;
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); ev.stopPropagation(); saveEdit(false); }
+  }
+
+  async function saveEdit(overwrite) {
+    const e = F.edit;
+    if (!e || e.busy) return;
+    if (!overwrite && !dirty()) { say(e, 'No changes yet', ''); return; }
+    e.busy = true;
+    e.saveBtn.disabled = true;
+    say(e, 'Saving…', '');
+    const text = e.eol === 'crlf' ? e.ta.value.replace(/\r?\n/g, '\r\n') : e.ta.value;
+    const res = await putJson({ r: e.r, p: e.p }, { text, base: overwrite ? e.disk : e.sha });
+    if (F.edit !== e) return;                       // the pane moved on while the request was out
+    e.busy = false;
+    e.saveBtn.disabled = !dirty();
+    if (res.status === 200) {
+      toast(`${e.name} saved`);
+      await openFile(e.r, e.p, '');
+      refreshParent(e.p);
+      return;
+    }
+    if (res.status === 409) { e.disk = res.body.sha || null; showConflict(e, res.body.mtime); return; }
+    say(e, res.status === 413 ? (res.body.error || 'Text is larger than 2 MB')
+      : res.status === 404 ? 'Not saved — the file is gone or this root went read-only'
+      : res.status === 403 ? 'Not saved — session expired, reload the page'
+      : `Not saved (${res.status || 'no answer from the Tower'})`, 'err');
+  }
+
+  function showConflict(e, mtime) {
+    e.bar.replaceChildren(
+      h('span', {}, `This file changed on disk${mtime ? ` (${fmtTime(mtime)})` : ''} after you opened it. Your text is still here.`),
+      h('span', { class: 'grow' }),
+      h('button', { type: 'button', class: 'btn sm', title: 'Drop your text, load the version on disk', onclick: () => reloadSource(e) }, 'Reload'),
+      h('button', { type: 'button', class: 'btn sm danger-fill', title: 'Write your text over the version on disk', onclick: () => saveEdit(true) }, 'Overwrite'));
+    e.bar.hidden = false;
+    say(e, 'Not saved — changed on disk', 'err');
+  }
+
+  async function reloadSource(e) {
+    const s = await get('source', { r: e.r, p: e.p });
+    if (!s) { say(e, 'Not there anymore', 'err'); return; }
+    renderEditor(s);       // fresh source and fresh base: the user chose to drop their text
+  }
+
+  async function leaveEdit() {
+    const e = F.edit;
+    if (!e) return;
+    if (!(await guardLeave('Closing the editor'))) return;
+    openFile(e.r, e.p, '');
+  }
+
+  /* Leaving a dirty editor is never silent. Three doors: another target inside #files (the hash change below —
+     the kernel does not re-show the page for it, so this listener is the only one acting), a click that takes
+     the app elsewhere (nav entries are divs with their own onclick: no hash change to catch), and the browser
+     unloading the page. */
+  addEventListener('beforeunload', ev => { if (dirty()) { ev.preventDefault(); ev.returnValue = ''; } });
+  addEventListener('click', ev => {
+    if (!dirty() || ev.button !== 0) return;
+    const el = ev.target?.closest?.('[data-href]');
+    if (!el || F.main?.contains(el)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    guardLeave('Leaving the Files page').then(ok => { if (ok) el.click(); });   // the answer was "go": replay it
+  }, true);
+
+  /* Q (pipette) while a field owns the keyboard. quickbar.js drops Q inside input/textarea/select (busy()), so
+     typing 'q' must keep typing — the kernel listener cannot tell a parked pointer from a deliberate one. Ours
+     runs right after it (window capture, registered later) and takes the key only when the pointer moved onto a
+     [data-q] row AFTER the last keystroke into that field. The desktop test is the kernel's own: Q is dropped on
+     a touch/small screen, quickbar.js MOBILE below verbatim. */
+  let qEl = null, qMove = 0, qKey = 0;
+  addEventListener('pointermove', ev => {
+    const el = ev.target?.closest?.('[data-q]');
+    // rows of the tree on the left (.fv-list) and the path line / folder table of the pane — both inside .fv
+    if (el && S.page === 'files' && el.closest('.fv')) { qEl = el; qMove = performance.now(); }
+  }, { passive: true, capture: true });
+  addEventListener('keydown', ev => {
+    if (!ev.target?.closest?.('input,textarea,select') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if ((ev.key === 'q' || ev.key === 'Q') && !ev.repeat && S.page === 'files'
+      && qMove > qKey && qEl?.isConnected && !window.matchMedia(MOBILE).matches) {
+      let p = null;
+      try { p = JSON.parse(qEl.dataset.q); } catch { p = null; }
+      if (p) { ev.preventDefault(); ev.stopImmediatePropagation(); qMove = 0; zw.q.grab(p); return; }
+    }
+    qKey = performance.now();   // a plain keystroke into the field: a parked pointer is no intent to grab
+  }, true);
+
+  /* Wiki-links, tree clicks, folder rows and search hits all just set the hash; this opens the target while
+     #files is the open page (the kernel's own listener only calls show() when another page was open). */
+  addEventListener('hashchange', () => {
+    if (S.page !== 'files' || !S.review || !F.main?.isConnected) return;
+    if (!/^#files(&|$)/.test(location.hash)) return;
+    const a = hashArgs();
+    if (!a.r) return;
+    // a terminal link's #files&a=… address becomes the file's own, so Back/reload and the pipette see r/p
+    if (new URLSearchParams(location.hash.slice(1)).has('a')) history.replaceState(null, '', addr(a.r, a.p, a.h, a.l));
+    if (F.edit) {                                   // an editor is open: it holds the file the address points at
+      if (a.r === F.edit.r && a.p === F.edit.p && !a.h && !a.l) return;
+      guardLeave(`Opening ${a.p || `the ${a.r} folder`}`).then(ok => {
+        if (ok) go(a.r, a.p, a.h, a.l);
+        // stay on the edited file — replaceState rewrites the address and fires no hashchange, so this cannot
+        // re-enter the listener above (pageHash would leave a flag set that nothing ever clears)
+        else history.replaceState(null, '', addr(F.edit.r, F.edit.p));
+      });
+      return;
+    }
+    if (a.r === F.root && a.p === F.file && (a.h || '') === (F.h || '') && (+a.l || 0) === (+F.l || 0)) return;
+    if (F.file === null && a.r === F.root && a.p === (F.folder || '') && !a.h && !a.l) return;
+    go(a.r, a.p, a.h, a.l);
+  });
+})();

@@ -1,0 +1,34 @@
+[package]
+name = "mod-files"
+edition.workspace = true
+version.workspace = true
+description = "TriebWerk module: file browser over configured roots — Obsidian-style Markdown, highlighted code and editing of text files on writable roots (ADR 0024, ADR 0039)"
+
+[features]
+# `web` (default, via tw-server) pulls the axum routes. tw-mcp links the crate only through the shared
+# modules(); the module has no MCP tool (ADR 0024 §4).
+default = ["web"]
+web = ["dep:axum", "tower-core/web"]
+
+[dependencies]
+anyhow.workspace = true
+axum = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# module contract (ADR 0006 / 0016): the kernel + tower-files only — never another module crate.
+tower-core.workspace = true
+tower-files.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+# pure-Rust regex (fancy-regex), no onig/C: the default syntaxes + themes, classed HTML
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "html", "regex-fancy"] }
+# gitignore matching for the tree's "ignored" flag
+ignore = "0.4"
+# the conflict base of the editor (ADR 0039 §3)
+sha2.workspace = true
+# statx btime for the tree's created order (Linux only; mtime fallback elsewhere)
+libc.workspace = true
+# temp file next to the target for the atomic write (ADR 0039 §4)
+tempfile = "3"
