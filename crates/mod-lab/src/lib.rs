@@ -13,9 +13,9 @@
 //! env var and its own labels. Each instance also declares its front door as a [`LabSurface`]
 //! (ADR 0037): the cockpit row actions, the page `#lab`, or both doors at once.
 //!
-//! Recipe: zwerk-doc/platform/new-module.md · contract: zwerk-doc/platform/module-contract.md ·
-//! decisions: zwerk-doc/decisions/0026-two-lab-entities-shared-engine-and-tool-registry.md ·
-//! zwerk-doc/decisions/0037-mod-lab-instance-surface-three-shapes.md.
+//! Recipe: tw-doc/platform/new-module.md · contract: tw-doc/platform/module-contract.md ·
+//! decisions: tw-doc/decisions/0026-two-lab-entities-shared-engine-and-tool-registry.md ·
+//! tw-doc/decisions/0037-mod-lab-instance-surface-three-shapes.md.
 
 pub mod graph;
 pub mod runs;

@@ -4,9 +4,9 @@ An idea for a module, tool or feature is tried here as an **experiment**: one fo
 with real data and can be dropped or graduated without having touched anything else. Modlab is the last item of
 the app's nav; ⌘O finds it too ("modlab", "experiment", "playground", "spielwiese"). The page lists every
 experiment in a numbered list under the heading „Current Experiments" (hover = title, summary, status, created, backend, plan); a click opens
-`#modlab&x=<slug>`. Rules: ADR 0042 (`zwerk-doc/decisions/0042-modlab-experiments-contained-in-one-module.md`,
+`#modlab&x=<slug>`. Rules: ADR 0042 (`tw-doc/decisions/0042-modlab-experiments-contained-in-one-module.md`,
 experiment contract + containment) and ADR 0044 (`…/0044-modlab-shared-shell-experiments-per-app.md`, this shell
-shared, experiments per app). Docs: `zwerk-doc/modules/modlab.md`.
+shared, experiments per app). Docs: `tw-doc/modules/modlab.md`.
 
 ## Shell and experiments
 
@@ -102,7 +102,7 @@ Paths are relative to the app's experiments crate.
    from the browser (user actor, undo works) or `tower_core::write` with actor `modlab:<slug>`, one batch per
    action, `host.emit` after the commit.
 4. The outside world (mail, network, queue leases, GPU) stays off unless `<PREFIX>_MODLAB_<SLUG>_…=on` is set.
-5. Graduation = a normal module via `zwerk-doc/platform/new-module.md` (own crate, own migrations, own doc page);
+5. Graduation = a normal module via `tw-doc/platform/new-module.md` (own crate, own migrations, own doc page);
    the experiment folder is deleted in the same branch; its KV data is migrated by the new module's migration or
    dropped from the orphan list.
 6. Drop = delete the folder (+ its registry and dep lines); git history keeps it. Its stored data then shows below
