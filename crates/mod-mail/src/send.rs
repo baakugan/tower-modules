@@ -149,7 +149,7 @@ pub fn send_custom(db: &Db, inst: &MailInstance, transport: &dyn Transport, ids:
             }
             _ => {}
         }
-        let ident = inst.identity(r.identity.as_deref())?.clone();
+        let ident = db.read(|c| crate::effective_identity(c, inst, r.identity.as_deref()))?;
         // the outgoing mail is built (attachments read) BEFORE the claim: an unreadable file never burns a claim
         let mail = match out_mail(&r, &rendered, &ident) {
             Ok(m) => m,
@@ -260,7 +260,7 @@ pub fn send_test(db: &Db, inst: &MailInstance, transport: &dyn Transport, req: &
     if req.name.is_some() {
         m.name = req.name.clone();
     }
-    let ident = inst.identity(m.identity.as_deref())?.clone();
+    let ident = db.read(|c| crate::effective_identity(c, inst, m.identity.as_deref()))?;
     let errs = db.read(|c| Ok(store::validate_mail(c, inst, &m)))?;
     anyhow::ensure!(errs.is_empty(), "render: {}", errs.join("; "));
     let r = db.read(|c| store::render_row(c, inst, &m))?;

@@ -90,7 +90,7 @@ pub fn preview(db: &Db, inst: &MailInstance, a: &Value) -> Result<Value> {
         let r = store::render_row(c, inst, &m).ok();
         let digest = store::render_digest(c, inst, &m).ok();
         Ok(json!({"id": id, "state": m.state, "errors": if m.state == "error" && errs.is_empty() { m.errors.clone() } else { errs },
-                  "to": m.to_email, "cc": m.cc, "bcc": m.bcc, "identity": inst.identity(m.identity.as_deref()).map(|i| i.key.clone()).ok(),
+                  "to": m.to_email, "cc": m.cc, "bcc": m.bcc, "identity": crate::effective_identity(c, inst, m.identity.as_deref()).map(|i| i.key.clone()).ok(),
                   "subject": r.as_ref().map(|r| r.subject.clone()), "text": r.map(|r| r.text), "attachments": m.attachments, "digest": digest}))
     })
 }
@@ -109,7 +109,7 @@ pub fn test_tool(db: &Db, inst: &MailInstance, t: &dyn Transport, a: &Value) -> 
 
 pub fn status(db: &Db, inst: &MailInstance) -> Result<Value> {
     db.read(|c| {
-        Ok(json!({"lang": inst.lang, "identities": inst.identities.iter().map(|i| json!({"key": i.key, "from": i.from})).collect::<Vec<_>>(),
+        Ok(json!({"lang": inst.lang, "identities": crate::effective_identities(c, inst).iter().map(|i| json!({"key": i.key, "from": i.from})).collect::<Vec<_>>(),
                   "send_enabled": inst.send_enabled(), "send_env": inst.send_env, "queue": store::stats(c)?, "run": store::run_status(c, KIND_CUSTOM)?}))
     })
 }
