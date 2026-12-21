@@ -79,11 +79,10 @@
   }
 
   async function showFiles() {
-    // read the address before anything rewrites it: closing the detail panel replaceStates the
-    // record address back, and the roots fetch below yields to that — a wiki-link click would
+    // read the address before anything rewrites it: the roots fetch below yields, and a wiki-link click would
     // otherwise land on the root's start folder instead of the linked file
     const a = hashArgs();
-    if (S.detail || $('#detail').classList.contains('open')) closeDetail();
+    if (S.detail || $('#detail').classList.contains('open')) hideDetail();   // the record's entry stays: Back returns to it
     S.review = true; S.page = 'files'; S.start = false; S.hist = false; S.doc = null; renderSide();
     css();
     pageTitle('files'); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;

@@ -4,7 +4,7 @@
    `#modlab&x=<slug>` mounts one experiment: its index.html, its style.css (scoped), its main.js (ES module, dynamic
    import — only now, never in /modules.js). Leaving runs the experiment's cleanups and removes its root and style.
    Served inside /modules.js after app.js, so it uses the kernel globals: h, $, api, toast, fail, ask, S, renderSide,
-   pageTitle, pageHash, closeDetail, waitBox. Last item of the app's nav (AppSpec.nav); ⌘O finds it by `keywords` too.
+   pageTitle, pageHash, hideDetail, waitBox. Last item of the app's nav (AppSpec.nav); ⌘O finds it by `keywords` too.
    Strings: own DE/EN table by the app language (ADR 0018: zwerk German, TriebWerk English).
    Every helper is prefixed `ml…`: a bare `load`/`render` would shadow the kernel global. */
 (() => {
@@ -180,7 +180,7 @@
     return want ? mlOpen(want, seq) : mlGrid(seq);
   }
   function mlShow() {
-    if (S.detail || $('#detail').classList.contains('open')) closeDetail();
+    if (S.detail || $('#detail').classList.contains('open')) hideDetail();
     S.review = true; S.page = 'modlab'; S.start = false; S.hist = false; S.doc = null; renderSide();
     if (!isOurs()) pageHash('#modlab');
     $('#title').title = ''; $('#tabs').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
