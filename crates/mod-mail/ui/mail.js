@@ -7,7 +7,7 @@
 const MAIL_T = {
   de: {
     title: 'Mail', 'tab.custom': 'Eigene Mails', 'tab.sent': 'Gesendet',
-    'gear': 'Mail-Einstellungen', 'gate.own': 'Eigene Adressen', 'gate.own_hint': 'Mails von diesen Adressen sind eigene Weiterleitungen — sie bestehen die Absender-Prüfung nie und ihr Anhang wird nie gespeichert. Eine Adresse pro Zeile.', 'gate.trusted': 'Vertrauenswürdige Absender-Domains', 'gate.trusted_hint': 'Anhänge von diesen Domains (und deren Unterdomains) dürfen gespeichert werden. Eine Domain pro Zeile.', 'gate.save': 'Speichern', 'gate.saved': 'Gate-Einstellungen gespeichert',
+    'gear': 'Mail-Einstellungen', 'gate.ids': 'Absender-Identitäten', 'gate.ids_hint': 'Von- und Antwort-Adresse pro Identität — die eingebaute Adresse bleibt der Fallback, wenn keine Zeile gesetzt ist.', 'gate.from': 'Von', 'gate.reply': 'Antwort an', 'gate.own': 'Eigene Adressen', 'gate.own_hint': 'Mails von diesen Adressen sind eigene Weiterleitungen — sie bestehen die Absender-Prüfung nie und ihr Anhang wird nie gespeichert. Eine Adresse pro Zeile.', 'gate.trusted': 'Vertrauenswürdige Absender-Domains', 'gate.trusted_hint': 'Anhänge von diesen Domains (und deren Unterdomains) dürfen gespeichert werden. Eine Domain pro Zeile.', 'gate.save': 'Speichern', 'gate.saved': 'Gate-Einstellungen gespeichert',
     'tab.overview': 'Übersicht', 'tab.followup': 'Follow-up', 'tab.newsletter': 'Newsletter',
     'o.intro': 'Übersicht: Kunden und Aufträge aus zwerk, dazu das Versand-Ledger. Kein Spiegel mehr — die Zahlen sind live.',
     'o.clients': 'Kunden', 'o.with_email': 'mit E-Mail', 'o.good': 'good_customer', 'o.mail_sent': 'mail_sent', 'o.ledger': 'Ledger-Zeilen',
@@ -71,7 +71,7 @@ const MAIL_T = {
   },
   en: {
     title: 'Mail', 'tab.custom': 'Custom', 'tab.sent': 'Sent Out',
-    'gear': 'Mail settings', 'gate.own': 'Own addresses', 'gate.own_hint': 'Mails from these addresses are your own forwards — they never pass the sender check and their attachments are never saved. One address per line.', 'gate.trusted': 'Trusted sender domains', 'gate.trusted_hint': 'Attachments from these domains (and their subdomains) may be saved. One domain per line.', 'gate.save': 'Save', 'gate.saved': 'Gate settings saved',
+    'gear': 'Mail settings', 'gate.ids': 'Sending identities', 'gate.ids_hint': 'From and Reply-To per identity — the built-in address stays the fallback when no row is set.', 'gate.from': 'From', 'gate.reply': 'Reply-To', 'gate.own': 'Own addresses', 'gate.own_hint': 'Mails from these addresses are your own forwards — they never pass the sender check and their attachments are never saved. One address per line.', 'gate.trusted': 'Trusted sender domains', 'gate.trusted_hint': 'Attachments from these domains (and their subdomains) may be saved. One domain per line.', 'gate.save': 'Save', 'gate.saved': 'Gate settings saved',
     'tab.overview': 'Overview', 'tab.followup': 'Follow-up', 'tab.newsletter': 'Newsletter',
     'o.intro': 'Overview: clients and orders from this app plus the send ledger. No mirror any more — the numbers are live.',
     'o.clients': 'Clients', 'o.with_email': 'with e-mail', 'o.good': 'good_customer', 'o.mail_sent': 'mail_sent', 'o.ledger': 'Ledger rows',
@@ -158,32 +158,48 @@ const mlValid = a => /^[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}$/.test((a || '').tr
 
 function mlStopPolls() { clearTimeout(ML.poll); ML.poll = null; clearInterval(ML.soPoll); ML.soPoll = null; clearTimeout(ML.nlPoll); ML.nlPoll = null; clearTimeout(ML.nlRun); ML.nlRun = null; }
 
-/* The page-header gear (kernel hook: zw.pages.mail.gear, dispatched in app.js): the attachment-gate lists of
-   ADR 0035 §10 — own addresses and trusted sender domains, one per line, stored as mail_setting JSON arrays. */
+/* The page-header gear (kernel hook: zw.pages.mail.gear, dispatched in app.js): the sending identities (From /
+   Reply-To per identity key) and the attachment-gate lists of ADR 0035 §10 (own addresses, trusted sender
+   domains), all stored as mail_setting rows; the compiled-in values stay the fallback. */
 async function mlGear() {
   let g;
   try { g = await api(`${MAIL_API}/gate`); } catch (e) { return fail(e); }
-  const ta = v => h('textarea', { rows: 8, spellcheck: 'false', style: 'width:100%;box-sizing:border-box;font:inherit;font-size:var(--fs-sm);padding:6px 8px;border:1px solid var(--line-strong);background:var(--bg);color:var(--fg);resize:vertical' }, v);
+  const inp = 'width:100%;box-sizing:border-box;font:inherit;font-size:var(--fs-sm);padding:6px 8px;border:1px solid var(--line-strong);background:var(--bg);color:var(--fg)';
+  const ta = v => h('textarea', { rows: 6, spellcheck: 'false', style: `${inp};resize:vertical` }, v);
   const own = ta((g.own || []).join('\n'));
   const tr = ta((g.trusted || []).join('\n'));
+  const ids = (ML.cfg && ML.cfg.identities) || [];
+  const fromIn = [], replyIn = [];
+  const idRows = ids.map(i => {
+    const f = h('input', { type: 'text', value: i.from || '', style: inp });
+    const r = h('input', { type: 'text', value: i.reply_to || '', style: inp });
+    fromIn.push(f); replyIn.push(r);
+    return h('div', { style: 'margin:8px 0' },
+      h('div', { class: 'muted', style: 'font-size:var(--fs-sm);margin-bottom:2px' }, i.key),
+      h('label', { style: 'display:block;margin:4px 0 2px' }, mt('gate.from')), f,
+      h('label', { style: 'display:block;margin:4px 0 2px' }, mt('gate.reply')), r);
+  });
   const prev = document.activeElement;
   const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); prev?.focus?.(); };
   const kd = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
   const save = h('button', { class: 'btn primary', onclick: async () => {
     const lines = t => t.value.split('\n').map(s => s.trim()).filter(Boolean);
-    try { await api(`${MAIL_API}/gate`, { body: { own: lines(own), trusted: lines(tr) } }); toast(mt('gate.saved'), 'ok'); done(); }
+    const body = { own: lines(own), trusted: lines(tr), identities: ids.map((i, x) => ({ key: i.key, from: fromIn[x].value.trim(), reply_to: replyIn[x].value.trim() || null })) };
+    try { await api(`${MAIL_API}/gate`, { body }); toast(mt('gate.saved'), 'ok'); done(); }
     catch (e) { fail(e); }
   } }, mt('gate.save'));
   const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
     h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true', 'aria-label': mt('gear') },
       h('h3', { style: 'margin:0 0 6px;font-size:1em' }, mt('gear')),
+      h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.ids')), ...idRows,
+      h('p', { class: 'muted', style: 'margin:4px 0 10px;font-size:var(--fs-sm)' }, mt('gate.ids_hint')),
       h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.own')), own,
       h('p', { class: 'muted', style: 'margin:4px 0 10px;font-size:var(--fs-sm)' }, mt('gate.own_hint')),
       h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.trusted')), tr,
       h('p', { class: 'muted', style: 'margin:4px 0 12px;font-size:var(--fs-sm)' }, mt('gate.trusted_hint')),
       h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: done }, t('cancel')), save)));
   document.addEventListener('keydown', kd, true);
-  document.body.append(bg); own.focus();
+  document.body.append(bg); (fromIn[0] || own).focus();
 }
 
 async function showMail() {

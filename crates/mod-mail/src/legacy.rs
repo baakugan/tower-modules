@@ -318,7 +318,8 @@ pub fn import(db: &Db, inst: &MailInstance, p: &Paths, map: &HostMap, apply: boo
                 let s = |k: &str, dv: &str| j[k].as_str().map(str::to_string).unwrap_or_else(|| dv.to_string());
                 let n = |k: &str, dv: i64| j[k].as_i64().unwrap_or(dv);
                 let from = s("from", "");
-                let identity = inst.identities.iter().find(|i| i.from == from).map(|i| i.key.clone()).unwrap_or(d.identity.clone());
+                let ids = db.read(|c| Ok(crate::effective_identities(c, inst)))?;
+                let identity = ids.iter().find(|i| i.from == from).map(|i| i.key.clone()).unwrap_or(d.identity.clone());
                 let cfg = Cfg {
                     discount_link: s("discount_link", &d.discount_link),
                     review_link: s("review_link", &d.review_link),

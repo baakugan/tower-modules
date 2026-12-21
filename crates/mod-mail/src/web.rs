@@ -104,11 +104,11 @@ fn fields_doc(inst: &MailInstance) -> Value {
 
 async fn config(State(s): State<St>) -> R {
     let st = s.clone();
-    let (test_to, fu_test_to) = blocking(move || st.host.db.read(|c| Ok((store::setting_get(c, "custom_test_to")?, followup::test_to(c)?)))).await?;
+    let (test_to, fu_test_to, ids) = blocking(move || st.host.db.read(|c| Ok((store::setting_get(c, "custom_test_to")?, followup::test_to(c)?, crate::effective_identities(c, &st.inst))))).await?;
     Ok(Json(json!({
         "followup_test_to": fu_test_to, "newsletter_writer": s.inst.newsletter.writer.is_some(),
         "lang": s.inst.lang, "features": s.inst.features,
-        "identities": s.inst.identities.iter().map(|i| json!({"key": i.key, "from": i.from, "reply_to": i.reply_to, "logo": i.logo.is_some()})).collect::<Vec<_>>(),
+        "identities": ids.iter().map(|i| json!({"key": i.key, "from": i.from, "reply_to": i.reply_to, "logo": i.logo.is_some()})).collect::<Vec<_>>(),
         "send_enabled": s.inst.send_enabled(), "send_env": s.inst.send_env, "fake_transport": s.inst.fake_transport(), "verify_enabled": s.inst.verify_enabled(),
         "test_to": test_to,
     })))
@@ -125,6 +125,8 @@ async fn gate_get(State(s): State<St>) -> R {
 struct GateReq {
     own: Vec<String>,
     trusted: Vec<String>,
+    #[serde(default)]
+    identities: Vec<crate::IdentityOverride>,
 }
 
 async fn gate_set(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
@@ -134,6 +136,9 @@ async fn gate_set(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     blocking(move || st.host.db.write(|c| {
         store::setting_set(c, "inbox_own_addresses", &serde_json::to_string(&req.own)?)?;
         store::setting_set(c, "inbox_attachment_trusted_domains", &serde_json::to_string(&req.trusted)?)?;
+        if !req.identities.is_empty() {
+            store::setting_set(c, "mail_identities", &serde_json::to_string(&req.identities)?)?;
+        }
         Ok(())
     })).await?;
     Ok(Json(json!({ "ok": true })))
