@@ -12,7 +12,7 @@
 
 use crate::followup::{self, Cfg};
 use crate::store::{self, KIND_CUSTOM};
-use crate::{MailInstance, newsletter};
+use crate::MailInstance;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;

@@ -1270,7 +1270,7 @@ const HERMES_ENV: &[&str] = &["HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_PROFILE"
 /// The prompt for a skill writer (verbatim intent of `nl_generate.build_prompt`).
 pub fn skill_prompt(skill: &Path, brief: &str) -> String {
     format!(
-        "Run the /generate-newsletter skill defined in this file:\n{}\n\nRead that file and follow it exactly, including the brand context it tells you to load.\n\nReturn ONLY the finished newsletter as plain text: the first line is `Betreff: <the subject line>` (`Subject:` for an English newsletter), then one blank line, then the newsletter text. No preamble, no commentary, no markdown fences, no headings, no explanation of what you did.\n\nBRIEF:\n{}\n",
+        "Run the /generate-newsletter skill defined in this file:\n{}\n\nRead that file and follow it exactly, including the brand context it tells you to load.\n\nReturn ONLY the finished newsletter as plain text: first three to five lines `Betreff: <subject candidate>` (`Subject:` for an English newsletter), the best one first, each from a different angle; then one blank line, then the newsletter text. No preamble, no commentary, no markdown fences, no headings, no explanation of what you did.\n\nBRIEF:\n{}\n",
         skill.display(),
         brief.trim()
     )
@@ -1364,19 +1364,25 @@ pub fn clean_draft(t: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// Split the writer's `Betreff: …` / `Subject: …` first line off its draft → (subject, text). A draft without one
-/// stays whole with no subject.
-pub fn split_subject(draft: &str) -> (Option<String>, String) {
-    let t = draft.trim_start();
-    let (first, rest) = t.split_once('\n').unwrap_or((t, ""));
-    let lower = first.trim().to_lowercase();
-    for tag in ["betreff:", "subject:"] {
-        if lower.starts_with(tag) {
-            let s = first.trim()[tag.len()..].trim().trim_matches(|c| c == '"' || c == '„' || c == '“').trim().to_string();
-            return ((!s.is_empty()).then_some(s), rest.trim().to_string());
+/// The writer's leading `Betreff:` / `Subject:` lines — 3 to 5 candidates, best first (numbered or bulleted lines too,
+/// wrapping quotes stripped, repeats dropped, at most [`drafts::MAX_SUBJECTS`]) — and the text after them. Blank lines
+/// between them are fine; the first other line starts the text, so a `Betreff:` line inside the text is never taken.
+pub fn split_subjects(draft: &str) -> (Vec<String>, String) {
+    let re = regex::Regex::new(r"(?i)^\s*(?:[-*•]\s*|\d+[.)]\s*)?(?:betreff|subject)\s*\d*\s*:\s*(.*)$").unwrap();
+    let lines: Vec<&str> = draft.lines().collect();
+    let mut subjects: Vec<String> = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        if !lines[i].trim().is_empty() {
+            let Some(m) = re.captures(lines[i]) else { break };
+            let s = m[1].trim().trim_matches(|c: char| matches!(c, '"' | '„' | '“' | '”' | '\'' | '‚' | '‘' | '’' | '«' | '»')).trim().to_string();
+            if !s.is_empty() && s.chars().count() <= crate::render::MAX_SUBJECT && !subjects.contains(&s) && subjects.len() < drafts::MAX_SUBJECTS {
+                subjects.push(s);
+            }
         }
+        i += 1;
     }
-    (None, draft.trim().to_string())
+    (subjects, lines[i..].join("\n").trim().to_string())
 }
 
 /// The writers this process runs, by status file; `true` = Stop was asked. Keyed by data dir, so runs of two hosts
@@ -1419,7 +1425,7 @@ fn writer_error(code: Option<i32>, err: &str, out: &str) -> String {
 /// Run the writer to completion (blocking): status `running` (with the agent and the process id) BEFORE the draft
 /// can arrive, then `done` (with the draft), `error` or `stopped` — each with the run's start, so a page tells this
 /// run's end from an earlier one. Ended at `timeout` or on Stop.
-pub fn run_writer(inst: &MailInstance, data: &Path, brief: &str, items: &[crate::FeaturedItem], agent_key: &str, timeout: Duration) -> Result<Value> {
+pub fn run_writer(db: &Db, inst: &MailInstance, data: &Path, brief: &str, items: &[crate::FeaturedItem], agent_key: &str, timeout: Duration) -> Result<Value> {
     let brief = clean_text(brief, MAX_BRIEF, "brief")?;
     let Some(spec) = inst.newsletter.writer.clone() else {
         bail!("{}", inst.lang.t("kein Newsletter-Schreiber für diese Instanz konfiguriert", "no newsletter writer is configured for this instance"));
@@ -1497,11 +1503,18 @@ pub fn run_writer(inst: &MailInstance, data: &Path, brief: &str, items: &[crate:
     if !status.success() || text.is_empty() {
         return end(json!({"state": "error", "error": writer_error(status.code(), &err, &out)}));
     }
-    let (subject, text) = split_subject(&text);
+    let (subjects, text) = split_subjects(&text);
     if text.is_empty() {
         return end(json!({"state": "error", "error": inst.lang.t("der Schreiber lieferte nur einen Betreff, keinen Text", "the writer returned a subject but no text")}));
     }
-    end(json!({"state": "done", "subject": subject, "text": text, "chars": text.chars().count(), "seconds": start.elapsed().as_secs()}))
+    let ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    let mut v = json!({"state": "done", "subject": subjects.first(), "subjects": subjects, "text": text, "chars": text.chars().count(), "seconds": start.elapsed().as_secs()});
+    // stored with no page open: a writer result is never lost
+    match db.write(|c| drafts::insert_writer(c, agent.key, &brief, &subjects, &text, &ids)) {
+        Ok(id) => v["draft_id"] = json!(id),
+        Err(e) => v["draft_error"] = json!(e.to_string()),
+    }
+    end(v)
 }
 
 /// Every `cid:` picture of `html` as a data URI (the preview frame cannot reach inline parts).
@@ -1727,7 +1740,7 @@ mod tests {
         let t = testutil::db();
         let mut inst = testutil::zeitwerk();
         // no writer configured → says so instead of failing obscurely
-        assert!(run_writer(&inst, &t.dir, "brief", &[], "", Duration::from_secs(5)).unwrap_err().to_string().contains("kein Newsletter-Schreiber"));
+        assert!(run_writer(&t.db, &inst, &t.dir, "brief", &[], "", Duration::from_secs(5)).unwrap_err().to_string().contains("kein Newsletter-Schreiber"));
         let script = t.dir.join("w.sh");
         // the fake writer: echoes the brief, reports whether the API keys leaked, the agent, and that the status said running
         std::fs::write(&script, format!("#!/bin/sh\nread b\necho \"DRAFT:$b key=${{ANTHROPIC_API_KEY:-none}} tok=${{ANTHROPIC_AUTH_TOKEN:-none}} agent=$MAIL_WRITER_AGENT\"\ngrep -q running {}\n", status_path(&t.dir).display())).unwrap();
@@ -1738,8 +1751,8 @@ mod tests {
             std::env::set_var("ANTHROPIC_API_KEY", "sk-test");
             std::env::set_var("ANTHROPIC_AUTH_TOKEN", "tok-test");
         }
-        assert!(run_writer(&inst, &t.dir, "x", &[], "gpt", Duration::from_secs(5)).unwrap_err().to_string().contains("unknown writer agent"));
-        let r = run_writer(&inst, &t.dir, "Herbst-Auktion", &[], "opus", Duration::from_secs(20)).unwrap();
+        assert!(run_writer(&t.db, &inst, &t.dir, "x", &[], "gpt", Duration::from_secs(5)).unwrap_err().to_string().contains("unknown writer agent"));
+        let r = run_writer(&t.db, &inst, &t.dir, "Herbst-Auktion", &[], "opus", Duration::from_secs(20)).unwrap();
         assert_eq!(r["state"], "done", "{r}");
         assert_eq!(r["text"], "DRAFT:Herbst-Auktion key=none tok=none agent=opus");
         assert_eq!((writer_status(&t.dir)["state"].as_str(), writer_status(&t.dir)["agent"].as_str()), (Some("done"), Some("opus")));
@@ -1747,7 +1760,7 @@ mod tests {
         std::fs::write(&slow, "#!/bin/sh\nsleep 5\necho late\n").unwrap();
         std::fs::set_permissions(&slow, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(slow.display().to_string());
-        let r = run_writer(&inst, &t.dir, "x", &[], "", Duration::from_millis(300)).unwrap();
+        let r = run_writer(&t.db, &inst, &t.dir, "x", &[], "", Duration::from_millis(300)).unwrap();
         assert!(r["error"].as_str().unwrap().contains("timed out"), "{r}");
         // Stop ends the run and the processes it started (its own group): the grandchild never writes its file
         let late = t.dir.join("late.txt");
@@ -1755,14 +1768,15 @@ mod tests {
         std::fs::write(&stoppable, format!("#!/bin/sh\n(sleep 2; touch {}) &\nsleep 30\n", late.display())).unwrap();
         std::fs::set_permissions(&stoppable, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(stoppable.display().to_string());
-        let (i2, d2) = (inst.clone(), t.dir.clone());
-        let h = std::thread::spawn(move || run_writer(&i2, &d2, "x", &[], "qwen", Duration::from_secs(60)).unwrap());
-        let t0 = Instant::now();
-        while writer_status(&t.dir)["pid"].is_null() && t0.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(request_writer_stop(&t.dir));
-        let r = h.join().unwrap();
+        let (r, t0) = std::thread::scope(|s| {
+            let h = s.spawn(|| run_writer(&t.db, &inst, &t.dir, "x", &[], "qwen", Duration::from_secs(60)).unwrap());
+            let t0 = Instant::now();
+            while writer_status(&t.dir)["pid"].is_null() && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(request_writer_stop(&t.dir));
+            (h.join().unwrap(), t0)
+        });
         assert_eq!((r["state"].as_str(), r["agent"].as_str()), (Some("stopped"), Some("qwen")), "{r}");
         assert!(t0.elapsed() < Duration::from_secs(5), "Stop does not wait for the run");
         std::thread::sleep(Duration::from_millis(2500));
@@ -1776,20 +1790,25 @@ mod tests {
         std::fs::write(&fail, "#!/bin/sh\necho 'Failed to authenticate: OAuth session expired and could not be refreshed'\nexit 1\n").unwrap();
         std::fs::set_permissions(&fail, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(fail.display().to_string());
-        let r = run_writer(&inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
+        let r = run_writer(&t.db, &inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
         assert_eq!((r["state"].as_str(), r["error"].as_str()), (Some("error"), Some("Failed to authenticate: OAuth session expired and could not be refreshed")));
         assert_eq!(writer_error(Some(2), "", " \n"), "writer exited 2 with no output");
         assert_eq!(clean_draft("```text\nHallo\n```"), "Hallo");
         // the writer's first line is the subject; a draft without one keeps its text whole
-        assert_eq!(split_subject("Betreff: „Neu aus Italien“\n\nLiebe Freunde,\n\nGrüße"), (Some("Neu aus Italien".into()), "Liebe Freunde,\n\nGrüße".into()));
-        assert_eq!(split_subject("subject: Autumn\nHello"), (Some("Autumn".into()), "Hello".into()));
-        assert_eq!(split_subject("Liebe Freunde,\nBetreff: x"), (None, "Liebe Freunde,\nBetreff: x".into()));
+        assert_eq!(split_subjects("Betreff: „Neu aus Italien“\n\nLiebe Freunde,\n\nGrüße"), (vec!["Neu aus Italien".to_string()], "Liebe Freunde,\n\nGrüße".to_string()));
+        assert_eq!(split_subjects("subject: Autumn\nHello"), (vec!["Autumn".to_string()], "Hello".to_string()));
+        assert_eq!(split_subjects("Liebe Freunde,\nBetreff: x"), (vec![], "Liebe Freunde,\nBetreff: x".to_string()));
+        let (s, t2) = split_subjects("Betreff: „Wassily Chair von Gavina“\n1. Betreff: Zehn Prozent bis Heiligabend\n\n- Subject 3: 'Neu im Showroom'\nBetreff: Zehn Prozent bis Heiligabend\n\nLiebe Freunde,\n\nBetreff: kein Kandidat");
+        assert_eq!((s, t2.as_str()), (vec!["Wassily Chair von Gavina".to_string(), "Zehn Prozent bis Heiligabend".into(), "Neu im Showroom".into()], "Liebe Freunde,\n\nBetreff: kein Kandidat"));
+        assert_eq!(split_subjects(&((1..=7).map(|i| format!("Betreff: K{i}")).collect::<Vec<_>>().join("\n") + "\n\nText")).0.len(), 5);
         let subj = t.dir.join("subj.sh");
         std::fs::write(&subj, "#!/bin/sh\nprintf 'Betreff: Winter\\n\\nLiebe Freunde,\\nneu.\\n'\n").unwrap();
         std::fs::set_permissions(&subj, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(subj.display().to_string());
-        let r = run_writer(&inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
+        let r = run_writer(&t.db, &inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
         assert_eq!((r["subject"].as_str(), r["text"].as_str()), (Some("Winter"), Some("Liebe Freunde,\nneu.")), "{r}");
+        assert_eq!((r["subjects"].clone(), r["draft_id"].is_i64()), (json!(["Winter"]), true), "{r}");
+        assert_eq!(t.db.read(|c| drafts::get(c, r["draft_id"].as_i64().unwrap())).unwrap().unwrap().source, "writer");
         // a skill writer: claude -p with the prompt on stdin, run in the skill's project root
         std::fs::create_dir_all(t.dir.join("proj/.claude/skills/gn")).unwrap();
         let skill = t.dir.join("proj/.claude/skills/gn/SKILL.md");
@@ -2075,5 +2094,10 @@ mod tests {
         assert_eq!(preheader("Liebe Freunde,\n\nneu im Laden."), "neu im Laden.");
         assert_eq!(preheader("Liebe Freunde,\nneu im Laden."), "neu im Laden.");
         assert_eq!(preheader("Neu im Laden, sehr schön."), "Neu im Laden, sehr schön.");
+    }
+
+    #[test]
+    fn split_subjects_edge() {
+        assert_eq!(split_subjects("").0.len(), 0);
     }
 }
