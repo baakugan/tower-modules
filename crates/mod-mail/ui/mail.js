@@ -7,6 +7,7 @@
 const MAIL_T = {
   de: {
     title: 'Mail', 'tab.custom': 'Eigene Mails', 'tab.sent': 'Gesendet',
+    'gear': 'Mail-Einstellungen', 'gate.own': 'Eigene Adressen', 'gate.own_hint': 'Mails von diesen Adressen sind eigene Weiterleitungen — sie bestehen die Absender-Prüfung nie und ihr Anhang wird nie gespeichert. Eine Adresse pro Zeile.', 'gate.trusted': 'Vertrauenswürdige Absender-Domains', 'gate.trusted_hint': 'Anhänge von diesen Domains (und deren Unterdomains) dürfen gespeichert werden. Eine Domain pro Zeile.', 'gate.save': 'Speichern', 'gate.saved': 'Gate-Einstellungen gespeichert',
     'tab.overview': 'Übersicht', 'tab.followup': 'Follow-up', 'tab.newsletter': 'Newsletter',
     'o.intro': 'Übersicht: Kunden und Aufträge aus zwerk, dazu das Versand-Ledger. Kein Spiegel mehr — die Zahlen sind live.',
     'o.clients': 'Kunden', 'o.with_email': 'mit E-Mail', 'o.good': 'good_customer', 'o.mail_sent': 'mail_sent', 'o.ledger': 'Ledger-Zeilen',
@@ -70,6 +71,7 @@ const MAIL_T = {
   },
   en: {
     title: 'Mail', 'tab.custom': 'Custom', 'tab.sent': 'Sent Out',
+    'gear': 'Mail settings', 'gate.own': 'Own addresses', 'gate.own_hint': 'Mails from these addresses are your own forwards — they never pass the sender check and their attachments are never saved. One address per line.', 'gate.trusted': 'Trusted sender domains', 'gate.trusted_hint': 'Attachments from these domains (and their subdomains) may be saved. One domain per line.', 'gate.save': 'Save', 'gate.saved': 'Gate settings saved',
     'tab.overview': 'Overview', 'tab.followup': 'Follow-up', 'tab.newsletter': 'Newsletter',
     'o.intro': 'Overview: clients and orders from this app plus the send ledger. No mirror any more — the numbers are live.',
     'o.clients': 'Clients', 'o.with_email': 'with e-mail', 'o.good': 'good_customer', 'o.mail_sent': 'mail_sent', 'o.ledger': 'Ledger rows',
@@ -142,7 +144,7 @@ function mt(key, vars) {
 const MAIL_API = '/api/m/mail';
 const ML = { tab: null, cfg: null, queue: null, sel: new Set(), q: '', so: { category: 'all', q: '', offset: 0, limit: 50 }, poll: null, soPoll: null, tpl: 'default' };
 
-zw.pages.mail = { title: mt('title'), icon: '✉️', show: showMail };
+zw.pages.mail = { title: mt('title'), icon: '✉️', show: showMail, gear: mlGear };
 
 /* ── shared bits ──────────────────────────────────────────────────────────────────────────────── */
 const mlTd = (...k) => h('td', { style: 'padding:4px 8px;border-bottom:1px solid var(--line);vertical-align:top' }, ...k);
@@ -156,11 +158,39 @@ const mlValid = a => /^[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}$/.test((a || '').tr
 
 function mlStopPolls() { clearTimeout(ML.poll); ML.poll = null; clearInterval(ML.soPoll); ML.soPoll = null; clearTimeout(ML.nlPoll); ML.nlPoll = null; clearTimeout(ML.nlRun); ML.nlRun = null; }
 
+/* The page-header gear (kernel hook: zw.pages.mail.gear, dispatched in app.js): the attachment-gate lists of
+   ADR 0035 §10 — own addresses and trusted sender domains, one per line, stored as mail_setting JSON arrays. */
+async function mlGear() {
+  let g;
+  try { g = await api(`${MAIL_API}/gate`); } catch (e) { return fail(e); }
+  const ta = v => h('textarea', { rows: 8, spellcheck: 'false', style: 'width:100%;box-sizing:border-box;font:inherit;font-size:var(--fs-sm);padding:6px 8px;border:1px solid var(--line-strong);background:var(--bg);color:var(--fg);resize:vertical' }, v);
+  const own = ta((g.own || []).join('\n'));
+  const tr = ta((g.trusted || []).join('\n'));
+  const prev = document.activeElement;
+  const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); prev?.focus?.(); };
+  const kd = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
+  const save = h('button', { class: 'btn primary', onclick: async () => {
+    const lines = t => t.value.split('\n').map(s => s.trim()).filter(Boolean);
+    try { await api(`${MAIL_API}/gate`, { body: { own: lines(own), trusted: lines(tr) } }); toast(mt('gate.saved'), 'ok'); done(); }
+    catch (e) { fail(e); }
+  } }, mt('gate.save'));
+  const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
+    h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true', 'aria-label': mt('gear') },
+      h('h3', { style: 'margin:0 0 6px;font-size:1em' }, mt('gear')),
+      h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.own')), own,
+      h('p', { class: 'muted', style: 'margin:4px 0 10px;font-size:var(--fs-sm)' }, mt('gate.own_hint')),
+      h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.trusted')), tr,
+      h('p', { class: 'muted', style: 'margin:4px 0 12px;font-size:var(--fs-sm)' }, mt('gate.trusted_hint')),
+      h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: done }, t('cancel')), save)));
+  document.addEventListener('keydown', kd, true);
+  document.body.append(bg); own.focus();
+}
+
 async function showMail() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
   S.review = true; S.page = 'mail'; S.start = false; S.hist = false; S.doc = null; renderSide();
   pageHash('#mail');
-  pageTitle('mail'); $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  pageTitle('mail'); $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = false; $('#gear').removeAttribute('data-t'); $('#gear').title = mt('gear');
   const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
   ML.cfg = await api(`${MAIL_API}/config`).catch(fail); if (!ML.cfg) return;
   const f = ML.cfg.features || {};

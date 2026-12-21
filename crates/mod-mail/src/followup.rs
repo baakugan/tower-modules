@@ -43,7 +43,7 @@ pub struct Cfg {
     pub window_days: i64,
     pub cooldown_days: i64,
     pub daily_limit: i64,
-    /// Sending identity key (the old `from`: Philip Drozd <philip@zeitwerk-home.de> = `zeitwerk`).
+    /// Sending identity key (the old `from`).
     pub identity: String,
 }
 impl Default for Cfg {
