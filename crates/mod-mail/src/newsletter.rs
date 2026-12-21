@@ -1,6 +1,6 @@
 //! Newsletter (both instances): the recipient list (host list, else a Mailchimp export folder), the writer, the one
-//! saved template, the featured items (host picker → 2-column picture grid in the mail) and the real send with
-//! digest, ledger and opt-out footer.
+//! saved template, the featured items (host picker → 2-column picture grid in the mail), the frame around the copy
+//! (header logo, footer with sender, links and the opt-out line) and the real send with digest and ledger.
 //!
 //! Writer contract (module-contract way): the status file `<data>/mail/newsletter-writer.json` is written
 //! `running` (agent, pid) BEFORE the draft can arrive; the brief carries the featured items as facts; the agent is
@@ -430,46 +430,50 @@ fn place_products(body: &str, any: bool) -> String {
     if any && !placed { format!("{}\n\n{PRODUCTS_MARK}", s.trim_end()) } else { s }
 }
 
-/// The grid as text: per item the title, then `code` and each detail on its own line.
+/// The grid as text: per item the title, then `code`, each detail and the price on its own line.
 fn features_text(f: &[Feature]) -> String {
-    f.iter().map(|x| std::iter::once(x.item.title.as_str()).chain(x.small()).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\n\n")
+    f.iter().map(|x| std::iter::once(x.item.title.as_str()).chain(x.small()).chain(x.item.price.as_deref()).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The grid as HTML: two cells per row, picture over title over small print (table layout: mail clients).
-fn features_html(f: &[Feature]) -> String {
+/// The grid as HTML: two cells per row, picture over title over small print over the price in the accent (table
+/// layout: mail clients).
+fn features_html(f: &[Feature], accent: &str) -> String {
     use crate::render::esc;
-    let cell = |x: &Feature| {
+    let cell = |x: &Feature, pad: &str| {
         let img = if x.jpeg.is_some() {
-            format!("<img src=\"cid:{}\" alt=\"{}\" width=\"290\" style=\"display:block;width:100%;max-width:290px;height:auto;border:0;margin:0 0 8px\">", x.cid(), esc(&x.item.title))
+            format!("<img src=\"cid:{}\" alt=\"{}\" width=\"256\" style=\"display:block;width:100%;max-width:256px;height:auto;border:0;margin:0 0 10px\">", x.cid(), esc(&x.item.title))
         } else {
             String::new()
         };
         let small = x.small().iter().map(|s| esc(s)).collect::<Vec<_>>().join("<br>");
+        let price = x.item.price.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(|p| format!("<div style=\"font-size:15px;line-height:1.5;font-weight:700;color:{accent};margin-top:4px\">{}</div>", esc(p))).unwrap_or_default();
         format!(
-            "<td width=\"50%\" valign=\"top\" style=\"width:50%;padding:0 12px 20px 0;vertical-align:top\">{img}<div style=\"font-weight:600\">{}</div>{}</td>",
+            "<td width=\"50%\" valign=\"top\" style=\"width:50%;padding:{pad};vertical-align:top\">{img}<div style=\"font-weight:700;font-size:15px;line-height:1.4\">{}</div>{}{price}</td>",
             esc(&x.item.title),
-            if small.is_empty() { String::new() } else { format!("<div style=\"font-size:13px;line-height:1.45;color:#666\">{small}</div>") }
+            if small.is_empty() { String::new() } else { format!("<div style=\"font-size:13px;line-height:1.5;color:#666\">{small}</div>") }
         )
     };
-    let rows: String = f.chunks(2).map(|p| format!("<tr>{}{}</tr>", cell(&p[0]), p.get(1).map(cell).unwrap_or_else(|| "<td width=\"50%\"></td>".into()))).collect();
-    format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;margin:10px 0 4px\">{rows}</table>")
+    let (l, r) = ("0 12px 24px 0", "0 0 24px 12px");
+    let rows: String = f.chunks(2).map(|p| format!("<tr>{}{}</tr>", cell(&p[0], l), p.get(1).map(|x| cell(x, r)).unwrap_or_else(|| "<td width=\"50%\"></td>".into()))).collect();
+    format!("<table class=\"nl-grid\" role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse;margin:8px 0\">{rows}</table>")
 }
 
-/// Swap the marked place for the grid (its own paragraph when the template keeps blank lines around `{body}`).
-fn splice_products(mut r: Rendered, f: &[Feature]) -> Rendered {
-    if f.is_empty() {
-        return r;
-    }
-    let grid = features_html(f);
-    r.text = r.text.replace(PRODUCTS_MARK, &features_text(f));
-    r.html = r.html.replace(&format!("<p>{PRODUCTS_MARK}</p>"), &grid).replace(PRODUCTS_MARK, &grid);
-    r
-}
-
-/// The inline parts of one newsletter: the identity's logo, then one picture per featured item.
-fn inline_parts(ident: &crate::Identity, d: &Draft) -> Vec<crate::OutAttachment> {
+/// The inline parts of one newsletter: the frame's logo, then one picture per featured item.
+fn inline_parts(inst: &MailInstance, ident: &crate::Identity, d: &Draft) -> Vec<crate::OutAttachment> {
     let feats = d.featured.iter().filter_map(|f| f.jpeg.as_ref().map(|b| crate::OutAttachment { filename: f.cid(), content: b.clone(), content_id: Some(f.cid()) }));
-    crate::send::logo_part(ident).into_iter().chain(feats).collect()
+    frame_logo(inst, ident).into_iter().chain(feats).collect()
+}
+
+/// The header logo as an inline part (`cid:` = its file name): the instance's newsletter logo, else the identity's.
+fn frame_logo(inst: &MailInstance, ident: &crate::Identity) -> Option<crate::OutAttachment> {
+    match &inst.newsletter.logo {
+        Some(p) => {
+            let content = std::fs::read(p).ok()?;
+            let name = p.file_name()?.to_string_lossy().to_string();
+            Some(crate::OutAttachment { filename: name.clone(), content, content_id: Some(name) })
+        }
+        None => crate::send::logo_part(ident),
+    }
 }
 
 fn sha(s: &str) -> String {
@@ -494,36 +498,137 @@ pub fn content_key(ident: &str, subject: &str, body: &str, featured: &[Feature])
     sha(&json!({"identity": ident, "subject": subject, "body": body, "featured": features_text(featured)}).to_string())[..16].to_string()
 }
 
-/// The opt-out footer (text) — every newsletter carries it (UWG §7 (3) Nr. 4: the reader must be told he can
-/// object at any time).
-pub fn footer(inst: &MailInstance, reply: &str) -> String {
+/// The bare address of `Name <a@b>` (or `a@b`).
+fn addr_of(s: &str) -> &str {
+    s.rsplit_once('<').and_then(|(_, a)| a.split_once('>')).map(|(a, _)| a).unwrap_or(s).trim()
+}
+
+/// The opt-out sentence every newsletter ends with (UWG §7 (3) Nr. 4: the reader must be told he can object at
+/// any time), as text.
+pub fn unsub_text(inst: &MailInstance, reply: &str) -> String {
+    let reply = addr_of(reply);
     match inst.lang {
-        crate::Lang::De => format!("—\nSie erhalten diesen Newsletter, weil Sie sich bei uns angemeldet haben oder bei uns gekauft haben. Abmelden: antworten Sie einfach mit „Abmelden“ an {reply}."),
-        crate::Lang::En => format!("—\nYou receive this newsletter because you signed up or bought from us. To unsubscribe, reply \"unsubscribe\" to {reply}."),
+        crate::Lang::De => format!("Sie erhalten diesen Newsletter, weil Sie sich bei uns angemeldet oder bei uns gekauft haben. Abmelden: antworten Sie einfach mit „Abmelden“ an {reply}."),
+        crate::Lang::En => format!("You receive this newsletter because you signed up or bought from us. To unsubscribe, reply \"unsubscribe\" to {reply}."),
     }
 }
 
-/// Render one newsletter for one recipient: the identity's custom template (e.g. `zeitwerk`: body, logo,
-/// address block) if it exists with `{subject}`/`{body}`, else `{body}` + `{logo}`; then the opt-out footer.
-/// Subject and body go in as placeholder VALUES, so a `{` in the copy is never read as a token.
-pub fn render_for(c: &Connection, inst: &MailInstance, d: &Draft, to: &str, name: &str) -> Result<(crate::Identity, Rendered)> {
+/// [`unsub_text`] as HTML: the word „Abmelden“ is a `mailto:` link with that subject.
+fn unsub_html(inst: &MailInstance, reply: &str, accent: &str) -> String {
+    use crate::render::esc;
+    let reply = esc(addr_of(reply));
+    let word = inst.lang.t("Abmelden", "unsubscribe");
+    let a = |label: &str| format!("<a href=\"mailto:{reply}?subject={word}\" style=\"color:{accent};text-decoration:underline\">{label}</a>");
+    match inst.lang {
+        crate::Lang::De => format!("Sie erhalten diesen Newsletter, weil Sie sich bei uns angemeldet oder bei uns gekauft haben. {}: antworten Sie einfach mit „Abmelden“ an {reply}.", a("Abmelden")),
+        crate::Lang::En => format!("You receive this newsletter because you signed up or bought from us. {}: reply \"unsubscribe\" to {reply}.", a("Unsubscribe")),
+    }
+}
+
+/// The footer of the text part: the sender lines, the links as `label: url`, the opt-out sentence.
+fn footer_text(inst: &MailInstance, reply: &str) -> String {
+    let cfg = &inst.newsletter;
+    let mut blocks = vec!["—".to_string()];
+    if !cfg.footer.is_empty() {
+        blocks.push(cfg.footer.join("\n"));
+    }
+    if !cfg.links.is_empty() {
+        blocks.push(cfg.links.iter().map(|l| format!("{}: {}", l.label, l.url)).collect::<Vec<_>>().join("\n"));
+    }
+    blocks.push(unsub_text(inst, reply));
+    blocks.join("\n\n")
+}
+
+/// The copy as HTML paragraphs; the products mark becomes the grid.
+fn body_html(body: &str, f: &[Feature], accent: &str) -> String {
+    use crate::render::esc;
+    body.split("\n\n")
+        .map(|b| b.trim_matches('\n'))
+        .filter(|b| !b.trim().is_empty())
+        .map(|b| if b.trim() == PRODUCTS_MARK { features_html(f, accent) } else { format!("<p style=\"margin:0 0 16px\">{}</p>", esc(b).replace('\n', "<br>")) })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The inbox preview line: the copy's first paragraph, cut at ~140 characters.
+fn preheader(body: &str) -> String {
+    let p = body.split("\n\n").map(str::trim).find(|b| !b.is_empty() && *b != PRODUCTS_MARK).unwrap_or("").replace('\n', " ");
+    if p.chars().count() <= 140 { p } else { format!("{} …", p.chars().take(140).collect::<String>().trim_end()) }
+}
+
+/// The whole mail around the copy (table layout, inline styles: mail clients): header logo over an accent rule, the
+/// subject as headline, the copy on white, the button; then the footer — sender lines (first bold), the links row, a
+/// thin rule and the opt-out line in small print.
+fn frame_html(inst: &MailInstance, ident: &crate::Identity, subject: &str, content: &str, pre: &str, reply: &str) -> String {
+    use crate::render::esc;
+    let cfg = &inst.newsletter;
+    let accent = accent(inst);
+    let font = "'PT Sans',Helvetica,Arial,sans-serif";
+    let logo = frame_logo(inst, ident).map(|p| {
+        format!(
+            "<tr><td align=\"center\" style=\"padding:32px 32px 24px;border-bottom:3px solid {accent}\"><img src=\"cid:{}\" alt=\"{}\" width=\"200\" style=\"display:block;width:200px;max-width:60%;height:auto;border:0\"></td></tr>",
+            esc(p.content_id.as_deref().unwrap_or_default()),
+            esc(&ident.logo_alt)
+        )
+    });
+    let lines: Vec<String> = cfg.footer.iter().enumerate().map(|(i, l)| if i == 0 { format!("<b style=\"color:#222222\">{}</b>", esc(l)) } else { esc(l) }).collect();
+    let links = cfg.links.iter().map(|l| format!("<a href=\"{}\" style=\"color:{accent};text-decoration:none\">{}</a>", esc(&l.url), esc(&l.label))).collect::<Vec<_>>().join(" &nbsp;·&nbsp; ");
+    let sender = [lines.join("<br>"), links].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("<br><br>");
+    let sender = if sender.is_empty() {
+        String::new()
+    } else {
+        format!("<tr><td align=\"center\" style=\"padding:28px 32px 0;font-family:{font};font-size:13px;line-height:1.6;color:#555555\">{sender}</td></tr><tr><td style=\"padding:20px 32px 0\"><div style=\"border-top:1px solid #dcd7d0;font-size:0;line-height:0\">&nbsp;</div></td></tr>")
+    };
+    let button = cfg.button.as_ref().map(|b| {
+        format!(
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:collapse\"><tr><td align=\"center\" style=\"padding:12px 0 20px\"><a href=\"{}\" style=\"display:inline-block;background:{accent};color:#ffffff;font-family:{font};font-size:15px;font-weight:700;letter-spacing:.04em;text-decoration:none;padding:14px 32px\">{}</a></td></tr></table>",
+            esc(&b.url),
+            esc(&b.label)
+        )
+    });
+    format!(
+        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light\"><title>{title}</title></head>\
+<body style=\"margin:0;padding:0;background:#f3f1ee\">\
+<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;color:transparent\">{pre}</div>\
+<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background:#f3f1ee;border-collapse:collapse\"><tr><td align=\"center\" style=\"padding:24px 12px\">\
+<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;max-width:600px;background:#ffffff;border-collapse:collapse\">{logo}\
+<tr><td style=\"padding:32px 32px 16px;font-family:{font};font-size:16px;line-height:1.6;color:#111111\">\
+<h1 style=\"margin:0 0 20px;font-family:{font};font-size:26px;line-height:1.25;font-weight:700;color:#111111\">{title}</h1>{content}{button}</td></tr></table>\
+<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;max-width:600px;border-collapse:collapse\">{sender}\
+<tr><td align=\"center\" style=\"padding:16px 32px 28px;font-family:{font};font-size:11px;line-height:1.5;color:#888888\">{unsub}</td></tr></table>\
+</td></tr></table></body></html>",
+        lang = inst.lang.t("de", "en"),
+        title = esc(subject),
+        pre = esc(pre),
+        logo = logo.unwrap_or_default(),
+        button = button.unwrap_or_default(),
+        unsub = unsub_html(inst, reply, accent),
+    )
+}
+
+/// The frame's accent colour (near-black without one).
+fn accent(inst: &MailInstance) -> &str {
+    inst.newsletter.accent.as_deref().unwrap_or("#222222")
+}
+
+/// Render the newsletter: the copy (subject and text taken as they are — a `{` in them is never a token), the
+/// featured grid where the `{products}` line stands, inside the frame; the text part gets the same footer as text.
+/// One rendering serves every recipient (the copy names nobody).
+pub fn render_for(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<(crate::Identity, Rendered)> {
     let (ident, subject, body) = clean_draft_parts(c, inst, d)?;
     let reply = ident.reply_to.clone().unwrap_or_else(|| ident.from.clone());
-    let tpl = store::get_template(c, store::KIND_CUSTOM, &ident.key)?.map(|t| t.text).filter(|t| t.contains("{body}"));
-    let (s_src, b_src) = match tpl {
-        Some(t) => crate::render::split_template(&t)?,
-        None => ("{subject}".to_string(), "{body}\n\n{logo}".to_string()),
-    };
-    let b_src = format!("{}\n\n{{nl_footer}}", b_src.trim_end());
-    let mut ph = std::collections::BTreeMap::new();
-    ph.insert("subject".to_string(), subject);
-    ph.insert("body".to_string(), place_products(&body, !d.featured.is_empty()));
-    ph.insert("nl_footer".to_string(), footer(inst, &reply));
-    let nm = (!name.trim().is_empty()).then_some(name);
-    let r = crate::render::render_parts(&s_src, &b_src, nm, to, &ph, &ident)?;
+    let body = place_products(&body, !d.featured.is_empty());
+    let body = regex::Regex::new(r"\n[ \t]*\n(?:[ \t]*\n)*").unwrap().replace_all(&body, "\n\n").into_owned();
+    let mut text = body.replace(PRODUCTS_MARK, &features_text(&d.featured)).trim().to_string();
+    if let Some(b) = &inst.newsletter.button {
+        text = format!("{text}\n\n{}: {}", b.label, b.url);
+    }
+    let text = format!("{text}\n\n{}", footer_text(inst, &reply));
+    let html = frame_html(inst, &ident, &subject, &body_html(&body, &d.featured, accent(inst)), &preheader(&body), &reply);
+    let r = Rendered { subject, text, html };
     let errs = crate::render::check_rendered(&r);
     anyhow::ensure!(errs.is_empty(), "render: {}", errs.join("; "));
-    Ok((ident.clone(), splice_products(r, &d.featured)))
+    Ok((ident, r))
 }
 
 /// `List-Unsubscribe` (mailto) for one mail.
@@ -544,7 +649,7 @@ fn out_mail(inst: &MailInstance, ident: &crate::Identity, d: &Draft, to: &str, r
         subject: r.subject.clone(),
         text: r.text.clone(),
         html: Some(r.html.clone()),
-        attachments: inline_parts(ident, d),
+        attachments: inline_parts(inst, ident, d),
         headers: unsub_headers(inst, ident),
         ..Default::default()
     }
@@ -557,7 +662,7 @@ pub fn check(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<Value> {
     let rl = recipients(c, inst)?;
     anyhow::ensure!(rl.list.len() <= MAX_RECIPIENTS, "recipient list too large ({} > {MAX_RECIPIENTS})", rl.list.len());
     let key = content_key(&ident.key, &subject, &body, &d.featured);
-    let (_, sample) = render_for(c, inst, d, "vorschau@example.com", "")?;
+    let (_, sample) = render_for(c, inst, d)?;
     let addrs: Vec<&str> = rl.list.iter().map(|(e, _)| e.as_str()).collect();
     let digest = sha(&json!({"key": key, "identity": ident.key, "from": ident.from, "text": sample.text, "subject": sample.subject, "to": addrs}).to_string());
     let reff = format!("nl-{key}");
@@ -577,7 +682,7 @@ pub fn send_test(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: &Dr
     let to = to.trim().to_string();
     anyhow::ensure!(crate::render::valid_addr(&to), "invalid test address: {to:?}");
     crate::send::require_send_enabled(inst)?;
-    let (ident, r) = db.read(|c| render_for(c, inst, d, &to, ""))?;
+    let (ident, r) = db.read(|c| render_for(c, inst, d))?;
     let mut mail = out_mail(inst, &ident, d, &to, &r);
     mail.subject = format!("[TEST] {}", r.subject);
     db.write(|c| store::setting_set(c, "newsletter_test_to", &to))?;
@@ -620,6 +725,7 @@ pub fn run_campaign(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: 
 
 fn campaign_inner(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: &Draft, ck: &Value, actor: &str, pace: Duration) -> Result<Value> {
     let (ident, subject, body) = db.read(|c| clean_draft_parts(c, inst, d))?;
+    let (_, r) = db.read(|c| render_for(c, inst, d))?;
     let key = ck["content_key"].as_str().unwrap_or_default().to_string();
     let reff = format!("nl-{key}");
     let list = db.read(|c| recipients(c, inst))?.list;
@@ -649,14 +755,6 @@ fn campaign_inner(db: &Db, inst: &MailInstance, transport: &dyn Transport, d: &D
             note = Some(format!("stopped before {} of {}", i + 1, list.len()));
             break;
         }
-        let r = match db.read(|c| render_for(c, inst, d, to, name)) {
-            Ok((_, r)) => r,
-            Err(e) => {
-                failed += 1;
-                tracing::warn!("mail: newsletter render for {to}: {e:#}");
-                continue;
-            }
-        };
         let claim = db.write(|c| store::ledger_claim(c, &format!("nl:{to}"), (!name.is_empty()).then_some(name.as_str()), KIND, &reff, &ident.key, to, &r.subject))?;
         let Some(claim) = claim else {
             skipped += 1;
@@ -784,7 +882,7 @@ const HERMES_ENV: &[&str] = &["HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_PROFILE"
 /// The prompt for a skill writer (verbatim intent of `nl_generate.build_prompt`).
 pub fn skill_prompt(skill: &Path, brief: &str) -> String {
     format!(
-        "Run the /generate-newsletter skill defined in this file:\n{}\n\nRead that file and follow it exactly, including the brand context it tells you to load.\n\nReturn ONLY the finished newsletter text as plain text: no preamble, no commentary, no markdown fences, no headings, no explanation of what you did.\n\nBRIEF:\n{}\n",
+        "Run the /generate-newsletter skill defined in this file:\n{}\n\nRead that file and follow it exactly, including the brand context it tells you to load.\n\nReturn ONLY the finished newsletter as plain text: the first line is `Betreff: <the subject line>` (`Subject:` for an English newsletter), then one blank line, then the newsletter text. No preamble, no commentary, no markdown fences, no headings, no explanation of what you did.\n\nBRIEF:\n{}\n",
         skill.display(),
         brief.trim()
     )
@@ -800,7 +898,7 @@ pub fn writer_brief(inst: &MailInstance, brief: &str, items: &[crate::FeaturedIt
         "PRODUKTE IM NEWSLETTER\nDiese Produkte erscheinen im Newsletter als Raster mit Bild, Name und Eckdaten. Setze die Zeile {products} allein an die Stelle im Text, an der das Raster stehen soll; ohne diese Zeile steht es unter dem Text. Nenne über diese Produkte nur Fakten, die hier stehen.",
         "PRODUCTS IN THE NEWSLETTER\nThese products appear in the newsletter as a grid with picture, name and key facts. Put the line {products} on its own where the grid belongs; without that line it follows the text. State only facts about them that are listed here.",
     );
-    let list: Vec<String> = items.iter().map(|i| format!("- {}", std::iter::once(i.title.as_str()).chain(std::iter::once(i.code.as_str())).chain(i.lines.iter().map(String::as_str)).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · "))).collect();
+    let list: Vec<String> = items.iter().map(|i| format!("- {}", std::iter::once(i.title.as_str()).chain(std::iter::once(i.code.as_str())).chain(i.lines.iter().map(String::as_str)).chain(i.price.as_deref()).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · "))).collect();
     format!("{}\n\n{head}\n{}", brief.trim(), list.join("\n"))
 }
 
@@ -876,6 +974,21 @@ pub fn clean_draft(t: &str) -> String {
         lines.pop();
     }
     lines.join("\n").trim().to_string()
+}
+
+/// Split the writer's `Betreff: …` / `Subject: …` first line off its draft → (subject, text). A draft without one
+/// stays whole with no subject.
+pub fn split_subject(draft: &str) -> (Option<String>, String) {
+    let t = draft.trim_start();
+    let (first, rest) = t.split_once('\n').unwrap_or((t, ""));
+    let lower = first.trim().to_lowercase();
+    for tag in ["betreff:", "subject:"] {
+        if lower.starts_with(tag) {
+            let s = first.trim()[tag.len()..].trim().trim_matches(|c| c == '"' || c == '„' || c == '“').trim().to_string();
+            return ((!s.is_empty()).then_some(s), rest.trim().to_string());
+        }
+    }
+    (None, draft.trim().to_string())
 }
 
 /// The writers this process runs, by status file; `true` = Stop was asked. Keyed by data dir, so runs of two hosts
@@ -996,7 +1109,11 @@ pub fn run_writer(inst: &MailInstance, data: &Path, brief: &str, items: &[crate:
     if !status.success() || text.is_empty() {
         return end(json!({"state": "error", "error": writer_error(status.code(), &err, &out)}));
     }
-    end(json!({"state": "done", "text": text, "chars": text.chars().count(), "seconds": start.elapsed().as_secs()}))
+    let (subject, text) = split_subject(&text);
+    if text.is_empty() {
+        return end(json!({"state": "error", "error": inst.lang.t("der Schreiber lieferte nur einen Betreff, keinen Text", "the writer returned a subject but no text")}));
+    }
+    end(json!({"state": "done", "subject": subject, "text": text, "chars": text.chars().count(), "seconds": start.elapsed().as_secs()}))
 }
 
 /// Every `cid:` picture of `html` as a data URI (the preview frame cannot reach inline parts).
@@ -1010,16 +1127,13 @@ fn inline_cids(mut html: String, parts: &[crate::OutAttachment]) -> String {
     html
 }
 
-/// The e-mail preview. With a subject it is the real mail (sender template with logo, featured grid, address block,
-/// opt-out footer), its inline pictures as data URIs; without one only the text in the mail's typography.
+/// The e-mail preview: the real mail (frame with logo, featured grid, footer, opt-out line), its inline pictures as
+/// data URIs. Without a subject yet it stands in as „(ohne Betreff)“, so the frame shows while the copy is written.
 pub fn preview(c: &Connection, inst: &MailInstance, d: &Draft) -> Result<Value> {
-    if d.subject.trim().is_empty() {
-        let html = crate::render::html_from_text(&d.text, None, "");
-        return Ok(json!({"ok": true, "html": html, "chars": d.text.chars().count(), "lang": inst.lang, "full": false}));
-    }
-    let (ident, r) = render_for(c, inst, d, "vorschau@example.com", "")?;
-    let html = inline_cids(r.html, &inline_parts(&ident, d));
-    Ok(json!({"ok": true, "html": html, "subject": r.subject, "from": ident.from, "chars": d.text.chars().count(), "lang": inst.lang, "full": true}))
+    let d = if d.subject.trim().is_empty() { Draft { subject: inst.lang.t("(ohne Betreff)", "(no subject)").into(), ..d.clone() } } else { d.clone() };
+    let (ident, r) = render_for(c, inst, &d)?;
+    let html = inline_cids(r.html, &inline_parts(inst, &ident, &d));
+    Ok(json!({"ok": true, "html": html, "subject": r.subject, "from": ident.from, "chars": d.text.chars().count(), "lang": inst.lang}))
 }
 
 #[cfg(test)]
@@ -1120,6 +1234,48 @@ mod tests {
         assert_eq!((h["history_count"].as_i64(), h["sent_total"].as_i64()), (Some(2), Some(3)));
         let so: i64 = t.db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM mail_send WHERE kind = 'newsletter' AND status = 'sent'", [], |r| r.get(0))?)).unwrap();
         assert_eq!(so, 3, "every newsletter mail is a Sent Out row");
+    }
+
+    #[test]
+    fn the_frame_wraps_the_copy_with_logo_sender_links_and_the_opt_out_line() {
+        let t = testutil::db();
+        let mut inst = crate::send::tests::live();
+        inst.newsletter.subscriber_source = Some(list_dir(&t));
+        let logo = t.dir.join("wordmark@2x.png");
+        std::fs::write(&logo, b"\x89PNG wordmark").unwrap();
+        inst.newsletter.logo = Some(logo);
+        inst.newsletter.accent = Some("#9b2929".into());
+        inst.newsletter.footer = vec!["Zeitwerk Home".into(), "Suarezstraße 61 · 14057 Berlin".into()];
+        inst.newsletter.links = vec![crate::FooterLink { label: "Impressum".into(), url: "https://shop.example/impressum?a=1&b=2".into() }];
+        inst.newsletter.button = Some(crate::FooterLink { label: "Zum Shop".into(), url: "https://shop.example/".into() });
+        let d = Draft { text: "Liebe Freunde,\n \n\n\nneu im Laden.\n\nHerzliche Grüße\nPhilip".into(), ..draft() };
+        let ck = t.db.read(|c| check(c, &inst, &d)).unwrap();
+        let f = crate::transport::FakeTransport::new();
+        run_campaign(&t.db, &inst, &f, &d, ck["digest"].as_str().unwrap(), "philip", Duration::ZERO).unwrap();
+        let m = f.sent.lock().unwrap()[0].clone();
+        let html = m.html.clone().unwrap();
+        // header: the frame's own logo (not the identity's), sent inline first
+        assert_eq!(m.attachments.iter().map(|a| a.content_id.as_deref()).collect::<Vec<_>>(), vec![Some("wordmark@2x.png")]);
+        let (logo_at, copy_at) = (html.find("src=\"cid:wordmark@2x.png\"").expect("logo"), html.find("neu im Laden.").unwrap());
+        // footer under the copy: sender (first line bold), links, then the opt-out line with its mailto link
+        let (sender_at, link_at, unsub_at) = (html.find("<b style=\"color:#222222\">Zeitwerk Home</b><br>Suarezstraße 61").expect("sender"), html.find("href=\"https://shop.example/impressum?a=1&amp;b=2\"").expect("link"), html.find("href=\"mailto:philip@zeitwerk-home.de?subject=Abmelden\"").expect("opt-out link"));
+        // the subject heads the copy; the button closes it, in the accent
+        let (head_at, button_at) = (html.find(">Herbst {neu}</h1>").expect("headline"), html.find("<a href=\"https://shop.example/\" style=\"display:inline-block;background:#9b2929;color:#ffffff").expect("button"));
+        assert!(logo_at < head_at && head_at < copy_at && copy_at < button_at && button_at < sender_at && sender_at < link_at && link_at < unsub_at, "{html}");
+        assert!(html.contains("border-bottom:3px solid #9b2929") && html.contains("font-size:11px"), "{html}");
+        assert!(m.text.contains("Philip\n\nZum Shop: https://shop.example/\n\n—\n\n"), "{}", m.text);
+        // blank lines with spaces still part paragraphs; the first one is the inbox preview line
+        assert!(html.contains("<p style=\"margin:0 0 16px\">Liebe Freunde,</p>") && html.contains(">Liebe Freunde,</div>"), "{html}");
+        // the text part carries the same footer
+        let tail = m.text.split("\n\n—\n\n").nth(1).expect("footer");
+        assert_eq!(tail, "Zeitwerk Home\nSuarezstraße 61 · 14057 Berlin\n\nImpressum: https://shop.example/impressum?a=1&b=2\n\nSie erhalten diesen Newsletter, weil Sie sich bei uns angemeldet oder bei uns gekauft haben. Abmelden: antworten Sie einfach mit „Abmelden“ an philip@zeitwerk-home.de.");
+        // no frame config: the copy and the opt-out line only, never an empty footer block
+        let (_, bare) = t.db.read(|c| render_for(c, &crate::send::tests::live(), &d)).unwrap();
+        assert!(!bare.html.contains("<img") && !bare.html.contains("font-size:13px") && !bare.html.contains("padding:14px 32px") && bare.html.contains("subject=Abmelden"), "{}", bare.html);
+        // the preview frames the copy before there is a subject
+        let pv = t.db.read(|c| preview(c, &inst, &Draft { subject: " ".into(), ..d.clone() })).unwrap();
+        assert_eq!(pv["subject"], "(ohne Betreff)");
+        assert!(pv["html"].as_str().unwrap().contains("data:image/png;base64,"));
     }
 
     /// A host list (ADR 0034): two mailable contacts (one duplicated, one invalid) + an unsubscribe that knows `bob`.
@@ -1276,6 +1432,16 @@ mod tests {
         assert_eq!((r["state"].as_str(), r["error"].as_str()), (Some("error"), Some("Failed to authenticate: OAuth session expired and could not be refreshed")));
         assert_eq!(writer_error(Some(2), "", " \n"), "writer exited 2 with no output");
         assert_eq!(clean_draft("```text\nHallo\n```"), "Hallo");
+        // the writer's first line is the subject; a draft without one keeps its text whole
+        assert_eq!(split_subject("Betreff: „Neu aus Italien“\n\nLiebe Freunde,\n\nGrüße"), (Some("Neu aus Italien".into()), "Liebe Freunde,\n\nGrüße".into()));
+        assert_eq!(split_subject("subject: Autumn\nHello"), (Some("Autumn".into()), "Hello".into()));
+        assert_eq!(split_subject("Liebe Freunde,\nBetreff: x"), (None, "Liebe Freunde,\nBetreff: x".into()));
+        let subj = t.dir.join("subj.sh");
+        std::fs::write(&subj, "#!/bin/sh\nprintf 'Betreff: Winter\\n\\nLiebe Freunde,\\nneu.\\n'\n").unwrap();
+        std::fs::set_permissions(&subj, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        inst.newsletter.writer = Some(subj.display().to_string());
+        let r = run_writer(&inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
+        assert_eq!((r["subject"].as_str(), r["text"].as_str()), (Some("Winter"), Some("Liebe Freunde,\nneu.")), "{r}");
         // a skill writer: claude -p with the prompt on stdin, run in the skill's project root
         std::fs::create_dir_all(t.dir.join("proj/.claude/skills/gn")).unwrap();
         let skill = t.dir.join("proj/.claude/skills/gn/SKILL.md");
@@ -1312,7 +1478,7 @@ mod tests {
             Ok(ids
                 .iter()
                 .filter(|i| **i < 100)
-                .map(|i| crate::FeaturedItem { id: *i, title: format!("Stuhl <{i}>"), code: format!("AD-{i}"), lines: vec!["Kalkstein".into(), String::new()], image: (*i == 7).then(|| format!("{sha}.jpg")) })
+                .map(|i| crate::FeaturedItem { id: *i, title: format!("Stuhl <{i}>"), code: format!("AD-{i}"), lines: vec!["Kalkstein".into(), String::new()], price: (*i == 3).then(|| "1.250 €".into()), image: (*i == 7).then(|| format!("{sha}.jpg")) })
                 .collect())
         }
     }
@@ -1336,13 +1502,14 @@ mod tests {
         assert_eq!((ov["featured"]["label"].as_str(), ov["featured"]["items"][0]["code"].as_str(), ov["agents"][2].as_str()), (Some("Produkte"), Some("AD-7"), Some("qwen")));
         // the writer's {products} line marks the place: text above, grid, text below
         let d = Draft { text: "Oben.\n\n{products}\n\nUnten.\n{products}".into(), featured: feats.clone(), ..draft() };
-        let (_, r) = t.db.read(|c| render_for(c, &inst, &d, "a@b.de", "")).unwrap();
-        assert!(r.text.contains("Oben.\n\nStuhl <7>\nAD-7\nKalkstein\n\nStuhl <3>\nAD-3\nKalkstein\n\nUnten."), "{}", r.text);
+        let (_, r) = t.db.read(|c| render_for(c, &inst, &d)).unwrap();
+        assert!(r.text.contains("Oben.\n\nStuhl <7>\nAD-7\nKalkstein\n\nStuhl <3>\nAD-3\nKalkstein\n1.250 €\n\nUnten."), "{}", r.text);
         assert!(!r.text.contains("products") && !r.text.contains("@@"), "{}", r.text);
-        let grid = r.html.find("<table").expect("grid");
+        let grid = r.html.find("class=\"nl-grid\"").expect("grid");
         assert!(r.html.find("Oben.").unwrap() < grid && grid < r.html.find("Unten.").unwrap(), "{}", r.html);
         assert!(r.html.contains("src=\"cid:feat-7.jpg\" alt=\"Stuhl &lt;7&gt;\"") && !r.html.contains("cid:feat-3.jpg"), "{}", r.html);
-        assert_eq!(r.html.matches("<tr>").count(), 1, "two items = one row of two cells");
+        assert_eq!(r.html[grid..].split("</table>").next().unwrap().matches("<tr>").count(), 1, "two items = one row of two cells");
+        assert!(r.html.contains("font-weight:700;color:#222222;margin-top:4px\">1.250 €</div></td>"), "the price closes its cell, in the accent: {}", r.html);
         // no {products} line: the grid follows the text; the picture travels inline
         let d2 = Draft { featured: feats.clone(), ..draft() };
         let ck = t.db.read(|c| check(c, &inst, &d2)).unwrap();
@@ -1359,11 +1526,11 @@ mod tests {
         assert!(html.contains("src=\"data:image/jpeg;base64,/9hKUEVH\"") && !html.contains("cid:"), "{html}");
         // the writer gets the items as facts plus the {products} rule
         let b = writer_brief(&inst, " Herbst ", &feats.iter().map(|f| f.item.clone()).collect::<Vec<_>>());
-        assert!(b.starts_with("Herbst\n\nPRODUKTE IM NEWSLETTER") && b.contains("{products}") && b.ends_with("- Stuhl <3> · AD-3 · Kalkstein"), "{b}");
+        assert!(b.starts_with("Herbst\n\nPRODUKTE IM NEWSLETTER") && b.contains("{products}") && b.ends_with("- Stuhl <3> · AD-3 · Kalkstein · 1.250 €"), "{b}");
         assert_eq!(writer_brief(&inst, "Herbst", &[]), "Herbst");
         // zero picks is a newsletter without products: a {products} line the text still has leaves no trace
         let none = Draft { text: "Oben.\n\n{products}\n\nUnten.".into(), ..draft() };
-        let (_, r) = t.db.read(|c| render_for(c, &inst, &none, "a@b.de", "")).unwrap();
+        let (_, r) = t.db.read(|c| render_for(c, &inst, &none)).unwrap();
         assert!(r.text.contains("Oben.\n\nUnten.") && !r.text.contains("products") && !r.html.contains("products"), "{}", r.text);
         // without a featured source there is no picker and no grid
         let plain = crate::send::tests::live();
