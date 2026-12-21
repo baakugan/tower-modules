@@ -620,7 +620,7 @@ async fn nl_generate(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     // detached: the page polls /newsletter/writer (minute-scale run, 900 s cap)
     let st = s.clone();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = newsletter::run_writer(&st.inst, &st.host.data, &brief, &items, &agent, newsletter::WRITER_TIMEOUT) {
+        if let Err(e) = newsletter::run_writer(&st.host.db, &st.inst, &st.host.data, &brief, &items, &agent, newsletter::WRITER_TIMEOUT) {
             tracing::warn!("mail: newsletter writer: {e:#}");
         }
     });
