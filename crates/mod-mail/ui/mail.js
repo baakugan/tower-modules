@@ -948,13 +948,13 @@ function mlNlWrite(sc, d) {
     x.source === 'writer' ? h('button', { class: 'btn sm primary', title: mt('w.apply'), onclick: async e => { e.stopPropagation(); await applyDraft(x.id); } }, mt('w.apply')) : null);
   const reloadDrafts = async () => {
     const r = await api(`${MAIL_API}/newsletter/drafts?limit=30`).catch(fail); if (!r || !dList.isConnected) return;
-    dShown = (r.rows || []).length;
-    dList.replaceChildren(...(r.rows || []).map(tile));
+    dShown = (r.drafts || []).length;
+    dList.replaceChildren(...(r.drafts || []).map(tile));
     dMore.hidden = dShown < (r.total || 0);
   };
   dMore.onclick = async () => {
     const r = await api(`${MAIL_API}/newsletter/drafts?limit=30&offset=${dShown}`).catch(fail); if (!r) return;
-    dShown += (r.rows || []).length; dList.append(...(r.rows || []).map(tile)); dMore.hidden = dShown >= (r.total || 0);
+    dShown += (r.drafts || []).length; dList.append(...(r.drafts || []).map(tile)); dMore.hidden = dShown >= (r.total || 0);
   };
   const applyDraft = async id => {
     await flush();
