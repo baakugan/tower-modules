@@ -32,6 +32,20 @@ pub const KIND: &str = "newsletter";
 /// Env names stripped from the writer's child process (subscription billing, never the metered API).
 pub const STRIPPED_ENV: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
+/// A refusal because of state (another campaign runs or waits, a stale confirmation, a draft that cannot change): the
+/// newsletter routes answer 409 with its message.
+#[derive(Debug)]
+pub struct Conflict(pub String);
+impl std::fmt::Display for Conflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Conflict {}
+fn conflict(msg: impl Into<String>) -> anyhow::Error {
+    Conflict(msg.into()).into()
+}
+
 /// The newest Mailchimp export for one status (`<status>_email_audience_export_*.csv`), or none.
 pub fn export_file(dir: &Path, status: &str) -> Option<PathBuf> {
     let prefix = format!("{status}_email_audience_export_");

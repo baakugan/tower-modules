@@ -697,7 +697,7 @@ pub fn ledger_row(c: &Connection, recipient_key: &str, kind: &str, r#ref: &str) 
 
 // ── run lock + settings ─────────────────────────────────────────────────────────────────────────
 
-fn ts_secs(ts: &str) -> Option<i64> {
+pub(crate) fn ts_secs(ts: &str) -> Option<i64> {
     // `YYYY-MM-DDTHH:MM:SS` local; compare as naive seconds (both sides come from tower_core::now()).
     let d = ts.get(0..19)?;
     let p = |a: usize, b: usize| d.get(a..b)?.parse::<i64>().ok();
