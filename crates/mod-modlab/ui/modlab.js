@@ -82,7 +82,8 @@
     if (e.plan) rows.push([mlT('plan'), e.plan]);
     // kernel tooltip (ADR 0020): the spec on the element AND a data-tip anchor attribute
     return h('li', {}, h('button', { class: 'wk-slot', type: 'button', 'data-href': href, 'data-title': e.title, 'aria-label': e.title, 'data-slug': e.slug, 'data-tip': '',
-      tip: { kind: 'object', head: e.title, body: e.summary, sections: [{ head: mlT('experiment'), rows }] } }, icon, h('span', { class: 'wk-nm' }, e.title)));
+      tip: { kind: 'object', head: e.title, body: e.summary, sections: [{ head: mlT('experiment'), rows }] },
+      onclick: () => { if (location.hash !== href) history.pushState(null, '', href); mlRoute(); } }, icon, h('span', { class: 'wk-nm' }, e.title)));
   }
   async function mlDropOrphan(o) {
     if (!await ask(mlT('dropAsk', o.slug, o.keys), mlT('del'))) return;
