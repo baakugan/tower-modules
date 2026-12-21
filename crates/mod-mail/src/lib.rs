@@ -146,8 +146,9 @@ pub struct Features {
 }
 
 /// Newsletter config: subscriber export folder and writer; `None` = empty list / "no writer configured".
-/// `writer` is either a Claude Code skill file (`…/SKILL.md` or `….md`: run headless with the Arch `claude`
-/// binary, port of `nl_generate.py`) or a command (`<program> [args…]`, brief on stdin, draft on stdout).
+/// `writer` is either a Claude Code skill file (`…/SKILL.md` or `….md`: run headless by the agent the operator picks,
+/// `claude -p --model …` or Hermes, see [`newsletter::AGENTS`]) or a command (`<program> [args…]`, brief on stdin,
+/// draft on stdout).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct NewsletterCfg {
     pub subscriber_source: Option<PathBuf>,
@@ -218,6 +219,31 @@ pub trait NewsletterSource: Send + Sync {
     }
 }
 
+/// One item a newsletter can feature (host data, see [`FeaturedSource`]): shown in the picker and as one cell of the
+/// mail's 2-column grid — the picture, the title, then `code` and `lines` as small print.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FeaturedItem {
+    pub id: i64,
+    pub title: String,
+    /// Short reference shown before the details, e.g. `AD-1234`.
+    pub code: String,
+    /// Detail lines (maker, size, price …), already formatted for the reader.
+    pub lines: Vec<String>,
+    /// The cover as a kernel file name (`<sha256>.<ext>`); its 640 px thumbnail is sent inline.
+    pub image: Option<String>,
+}
+
+/// Host-supplied items a newsletter can feature (zwerk: Produkte). With one, the Newsletter tab offers a picker;
+/// the picked items go to the writer with the brief and into the mail as a picture grid.
+pub trait FeaturedSource: Send + Sync {
+    /// What the items are, for the tab ("Produkte").
+    fn label(&self) -> String;
+    /// Up to `limit` items matching `q` (empty `q` = the newest). Called inside a read transaction.
+    fn search(&self, c: &rusqlite::Connection, q: &str, limit: usize) -> anyhow::Result<Vec<FeaturedItem>>;
+    /// These ids in this order; unknown or deleted ids are left out.
+    fn items(&self, c: &rusqlite::Connection, ids: &[i64]) -> anyhow::Result<Vec<FeaturedItem>>;
+}
+
 /// An instance of the mail module — a config value (ADR 0022 §1).
 #[derive(Clone)]
 pub struct MailInstance {
@@ -229,6 +255,8 @@ pub struct MailInstance {
     pub followup_source: Option<Arc<dyn FollowupSource>>,
     /// Host newsletter list (ADR 0034); `None` = the CSV folder in `newsletter.subscriber_source` (or empty).
     pub newsletter_source: Option<Arc<dyn NewsletterSource>>,
+    /// Items the newsletter can feature (picker + picture grid); `None` = no picker.
+    pub featured_source: Option<Arc<dyn FeaturedSource>>,
     /// Env var that turns live sending on (`"on"`), e.g. `ZWERK_MAIL_SEND`. Off by default.
     pub send_env: &'static str,
     /// Env var that allows Resend reads (Verify / auto-recheck) while sending is off, e.g. `ZWERK_MAIL_VERIFY`.
@@ -257,6 +285,7 @@ impl MailInstance {
             newsletter,
             followup_source,
             newsletter_source: None,
+            featured_source: None,
             send_env: "ZWERK_MAIL_SEND",
             verify_env: "ZWERK_MAIL_VERIFY",
             fake_env: "ZWERK_MAIL_FAKE",
@@ -272,6 +301,7 @@ impl MailInstance {
             newsletter: NewsletterCfg::default(),
             followup_source: None,
             newsletter_source: None,
+            featured_source: None,
             send_env: "TW_MAIL_SEND",
             verify_env: "TW_MAIL_VERIFY",
             fake_env: "TW_MAIL_FAKE",
@@ -281,6 +311,11 @@ impl MailInstance {
     /// The same instance with a host newsletter list (ADR 0034): recipients + "Abmelden" come from the host.
     pub fn with_newsletter_source(mut self, src: Arc<dyn NewsletterSource>) -> MailInstance {
         self.newsletter_source = Some(src);
+        self
+    }
+    /// The same instance with a picker of host items for the newsletter (zwerk: Produkte).
+    pub fn with_featured_source(mut self, src: Arc<dyn FeaturedSource>) -> MailInstance {
+        self.featured_source = Some(src);
         self
     }
     /// The same instance with `template` as the default custom template of identity `key` (a row of that
