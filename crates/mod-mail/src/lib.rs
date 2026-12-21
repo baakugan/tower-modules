@@ -145,14 +145,31 @@ pub struct Features {
     pub overview: bool,
 }
 
-/// Newsletter config: subscriber export folder and writer; `None` = empty list / "no writer configured".
-/// `writer` is either a Claude Code skill file (`…/SKILL.md` or `….md`: run headless by the agent the operator picks,
-/// `claude -p --model …` or Hermes, see [`newsletter::AGENTS`]) or a command (`<program> [args…]`, brief on stdin,
-/// draft on stdout).
+/// Newsletter config: subscriber export folder, writer and the frame around the copy; `None` = empty list /
+/// "no writer configured". `writer` is either a Claude Code skill file (`…/SKILL.md` or `….md`: run headless by the
+/// agent the operator picks, `claude -p --model …` or Hermes, see [`newsletter::AGENTS`]) or a command
+/// (`<program> [args…]`, brief on stdin, draft on stdout).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct NewsletterCfg {
     pub subscriber_source: Option<PathBuf>,
     pub writer: Option<String>,
+    /// The frame's header logo (shown 200 px wide: give a 2× file); `None` = the sending identity's logo.
+    pub logo: Option<PathBuf>,
+    /// The frame's accent colour (rule under the header, footer links), CSS hex; `None` = near-black.
+    pub accent: Option<String>,
+    /// The footer's lines under the copy: who sends it, address, contact. The first line is set bold.
+    pub footer: Vec<String>,
+    /// The footer's links in one row (website, social, Impressum, privacy).
+    pub links: Vec<FooterLink>,
+    /// One button under the copy (e.g. „Zum Shop“), in `accent`; `None` = no button.
+    pub button: Option<FooterLink>,
+}
+
+/// One link of the newsletter footer.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FooterLink {
+    pub label: String,
+    pub url: String,
 }
 
 /// One completed order the follow-up rule may mail, with its client (host data, see [`FollowupSource`]).
@@ -220,15 +237,17 @@ pub trait NewsletterSource: Send + Sync {
 }
 
 /// One item a newsletter can feature (host data, see [`FeaturedSource`]): shown in the picker and as one cell of the
-/// mail's 2-column grid — the picture, the title, then `code` and `lines` as small print.
+/// mail's 2-column grid — the picture, the title, then `code` and `lines` as small print, the price last in the accent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct FeaturedItem {
     pub id: i64,
     pub title: String,
     /// Short reference shown before the details, e.g. `AD-1234`.
     pub code: String,
-    /// Detail lines (maker, size, price …), already formatted for the reader.
+    /// Detail lines (maker, size …), already formatted for the reader.
     pub lines: Vec<String>,
+    /// The price as the reader sees it (`1.250 €`); `None` = no price shown.
+    pub price: Option<String>,
     /// The cover as a kernel file name (`<sha256>.<ext>`); its 640 px thumbnail is sent inline.
     pub image: Option<String>,
 }
