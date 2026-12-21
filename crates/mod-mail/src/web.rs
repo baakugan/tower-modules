@@ -3,6 +3,8 @@
 //! starts the background auto-recheck (every 60 s, batch 25 — only when Resend reads are allowed).
 //!
 //! GET  /config                      instance: lang, identities, features, send flag, remembered test address
+//! GET  /gate                       attachment gate: own addresses + trusted sender domains (mail page gear)
+//! POST /gate                       {own, trusted} — replace both lists
 //! GET  /custom/schema               machine-readable import contract (+ sample)
 //! GET  /custom/sample.json          sample payload (download)
 //! GET  /custom/queue                the queue with preview subject + confirmation digest per row
@@ -110,6 +112,31 @@ async fn config(State(s): State<St>) -> R {
         "send_enabled": s.inst.send_enabled(), "send_env": s.inst.send_env, "fake_transport": s.inst.fake_transport(), "verify_enabled": s.inst.verify_enabled(),
         "test_to": test_to,
     })))
+}
+
+/// The attachment-gate lists (ADR 0035 §10) behind the mail page's gear: own addresses and trusted sender
+/// domains. Stored as `mail_setting` JSON arrays; when a list is absent the compiled-in defaults apply.
+async fn gate_get(State(s): State<St>) -> R {
+    let st = s.clone();
+    blocking(move || st.host.db.read(|c| crate::attachments::gate_cfg(c))).await.map(|g| Json(json!({ "own": g.own, "trusted": g.trusted })))
+}
+
+#[derive(Deserialize)]
+struct GateReq {
+    own: Vec<String>,
+    trusted: Vec<String>,
+}
+
+async fn gate_set(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
+    let data = json_body(&h, &body)?;
+    let req: GateReq = serde_json::from_value(data).map_err(|e| bad(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let st = s.clone();
+    blocking(move || st.host.db.write(|c| {
+        store::setting_set(c, "inbox_own_addresses", &serde_json::to_string(&req.own)?)?;
+        store::setting_set(c, "inbox_attachment_trusted_domains", &serde_json::to_string(&req.trusted)?)?;
+        Ok(())
+    })).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn schema(State(s): State<St>) -> Json<Value> {
@@ -727,6 +754,7 @@ async fn gate(State(s): State<St>, req: axum::extract::Request, next: axum::midd
 pub fn router(st: St) -> Router {
     Router::new()
         .route("/config", get(config))
+        .route("/gate", get(gate_get).post(gate_set))
         .route("/custom/schema", get(schema))
         .route("/custom/sample.json", get(sample))
         .route("/custom/queue", get(queue))
