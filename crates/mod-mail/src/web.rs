@@ -648,41 +648,51 @@ async fn nl_featured_search(State(s): State<St>, Query(q): Query<BTreeMap<String
     let term = q.get("q").cloned().unwrap_or_default();
     let st = s.clone();
     let items = blocking(move || st.host.db.read(|c| src.search(c, term.trim(), 40))).await?;
-    Ok(Json(json!({"ok": true, "items": items})))
+    Ok(Json(json!({"ok": true, "items": items.iter().map(|i| newsletter::item_json(&s.inst, i)).collect::<Vec<_>>()})))
 }
 
-/// The draft of a request body, its featured items loaded with their pictures.
-async fn nl_draft(s: &St, data: &Value) -> Result<newsletter::Draft, ApiError> {
+/// The draft of a request body: its featured items loaded with pictures and links, every link HEAD-checked (a dead
+/// one dropped); the link notes for the page.
+async fn nl_draft(s: &St, data: &Value) -> Result<(newsletter::Draft, Vec<Value>), ApiError> {
     let g = |k: &str| data[k].as_str().unwrap_or("").to_string();
     let ids = featured_arg(data);
     let st = s.clone();
-    let featured = blocking(move || st.host.db.read(|c| newsletter::load_features(c, &st.inst, &st.host.data, &ids))).await?;
-    Ok(newsletter::Draft { subject: g("subject"), text: g("text"), identity: data["identity"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()), featured })
+    let (featured, links) = blocking(move || {
+        let mut f = st.host.db.read(|c| newsletter::load_features(c, &st.inst, &st.host.data, &ids))?;
+        let links = newsletter::verify_links(&mut f);
+        Ok((f, links))
+    })
+    .await?;
+    Ok((newsletter::Draft { subject: g("subject"), text: g("text"), identity: data["identity"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()), featured }, links))
 }
 
-fn nl_code(e: ApiError) -> ApiError {
-    if e.1.contains("switched off") {
-        ApiError(StatusCode::FORBIDDEN, e.1)
-    } else if e.1.contains("stale") || e.1.contains("in progress") || e.1.contains("no recipients") || e.1.contains("keine Empfänger") {
-        ApiError(StatusCode::CONFLICT, e.1)
-    } else {
-        e
+/// [`blocking`] for the newsletter routes: a state refusal ([`newsletter::Conflict]) answers 409, sending switched
+/// off 403, anything else as `ApiError::from` (text with "not found" → 404, else 400).
+async fn nl_blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, ApiError> {
+    match tokio::task::spawn_blocking(f).await.map_err(|e| anyhow!("{e}"))? {
+        Ok(v) => Ok(v),
+        Err(e) if e.downcast_ref::<newsletter::Conflict>().is_some() => Err(bad(StatusCode::CONFLICT, e.to_string())),
+        Err(e) if e.to_string().contains("switched off") => Err(bad(StatusCode::FORBIDDEN, e.to_string())),
+        Err(e) => Err(e.into()),
     }
 }
 
 async fn nl_preview(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
-    let d = nl_draft(&s, &json_body(&h, &body)?).await?;
+    let (d, links) = nl_draft(&s, &json_body(&h, &body)?).await?;
     let st = s.clone();
-    blocking(move || st.host.db.read(|c| newsletter::preview(c, &st.inst, &d))).await.map(Json)
+    let mut v = blocking(move || st.host.db.read(|c| newsletter::preview(c, &st.inst, &d))).await?;
+    v["links"] = json!(links);
+    Ok(Json(v))
 }
 
 /// The confirmation step: recipient count, exclusions, rendered mail and the digest the send must carry.
 async fn nl_check(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
-    let d = nl_draft(&s, &json_body(&h, &body)?).await?;
+    let (d, links) = nl_draft(&s, &json_body(&h, &body)?).await?;
     let st = s.clone();
     let mut v = blocking(move || st.host.db.read(|c| newsletter::check(c, &st.inst, &d))).await?;
+    v["links"] = json!(links);
     v["send_enabled"] = json!(s.inst.send_enabled());
     Ok(Json(v))
 }
@@ -690,38 +700,118 @@ async fn nl_check(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
 async fn nl_test(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
     let data = json_body(&h, &body)?;
-    let d = nl_draft(&s, &data).await?;
+    let (d, _) = nl_draft(&s, &data).await?;
     let to = data["to"].as_str().unwrap_or("").to_string();
     let st = s.clone();
-    blocking(move || newsletter::send_test(&st.host.db, &st.inst, st.transport.as_ref(), &d, &to)).await.map(Json).map_err(nl_code)
+    nl_blocking(move || newsletter::send_test(&st.host.db, &st.inst, st.transport.as_ref(), &d, &to)).await.map(Json)
 }
 
-/// Start the real send (detached; the page polls /newsletter/status). Needs the digest from /newsletter/check.
+/// Start the real send: the campaign row is `running` before this answers; the pass runs detached.
 async fn nl_send(State(s): State<St>, Extension(u): Extension<User>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
     let data = json_body(&h, &body)?;
-    let d = nl_draft(&s, &data).await?;
+    let (d, _) = nl_draft(&s, &data).await?;
     let digest = data["digest"].as_str().unwrap_or("").to_string();
     let st = s.clone();
-    let (d2, g2) = (d.clone(), digest.clone());
-    let ck = blocking(move || newsletter::precheck(&st.host.db, &st.inst, &d2, &g2)).await.map_err(nl_code)?;
-    let st = s.clone();
     let actor = u.name.clone();
+    let (p, ck) = nl_blocking(move || newsletter::start_campaign(&st.host.db, &st.inst, &d, &digest, &actor)).await?;
+    let cid = p.cid;
+    let st = s.clone();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = newsletter::run_campaign(&st.host.db, &st.inst, st.transport.as_ref(), &d, &digest, &actor, send::PACE) {
+        if let Err(e) = newsletter::run_prepared(&st.host.db, &st.inst, st.transport.as_ref(), p, send::PACE) {
             tracing::warn!("mail: newsletter run failed: {e:#}");
         }
         st.host.emit("mail_send", &[], crate::ID, None);
     });
-    Ok(Json(json!({"ok": true, "started": true, "recipients": ck["recipients"], "to_send": ck["to_send"]})))
+    Ok(Json(json!({"ok": true, "started": true, "campaign": cid, "recipients": ck["recipients"], "to_send": ck["to_send"]})))
 }
 
+/// `{running, since, campaign, daily}` — see `newsletter::status`.
 async fn nl_status(State(s): State<St>) -> R {
     nl_on(&s)?;
     let st = s.clone();
-    let mut v = blocking(move || st.host.db.read(|c| store::run_status(c, newsletter::KIND))).await?;
+    let mut v = nl_blocking(move || st.host.db.read(|c| newsletter::status(c, &st.inst))).await?;
     v["ok"] = json!(true);
     Ok(Json(v))
+}
+
+/// `{campaign}` — continue a waiting, stopped or interrupted campaign now (detached, like the send).
+async fn nl_resume(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
+    nl_on(&s)?;
+    let id = json_body(&h, &body)?["campaign"].as_i64().ok_or_else(|| bad(StatusCode::BAD_REQUEST, "campaign missing"))?;
+    let st = s.clone();
+    let p = nl_blocking(move || newsletter::prepare_resume(&st.host.db, &st.inst, &st.host.data, id)).await?;
+    let st = s.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = newsletter::run_prepared(&st.host.db, &st.inst, st.transport.as_ref(), p, send::PACE) {
+            tracing::warn!("mail: newsletter resume failed: {e:#}");
+        }
+        st.host.emit("mail_send", &[], crate::ID, None);
+    });
+    Ok(Json(json!({"ok": true, "started": true, "campaign": id})))
+}
+
+/// `{campaign}` — Abbrechen of a waiting campaign.
+async fn nl_cancel(State(s): State<St>, Extension(u): Extension<User>, h: HeaderMap, body: Bytes) -> R {
+    nl_on(&s)?;
+    let id = json_body(&h, &body)?["campaign"].as_i64().ok_or_else(|| bad(StatusCode::BAD_REQUEST, "campaign missing"))?;
+    let st = s.clone();
+    nl_blocking(move || newsletter::cancel(&st.host.db, &st.inst, id, &u.name)).await.map(Json)
+}
+
+fn content_arg(data: &Value) -> crate::drafts::Content {
+    let g = |k: &str| data[k].as_str().unwrap_or("").to_string();
+    let subjects = data["subjects"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    crate::drafts::Content { subject: g("subject"), text: g("text"), featured: featured_arg(data), subjects }
+}
+
+/// `?limit=&offset=` — the drafts, last changed first.
+async fn nl_drafts(State(s): State<St>, Query(q): Query<BTreeMap<String, String>>) -> R {
+    nl_on(&s)?;
+    let limit = q.get("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(30).clamp(1, 100);
+    let offset = q.get("offset").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    let st = s.clone();
+    let mut v = nl_blocking(move || st.host.db.read(|c| crate::drafts::list(c, limit, offset))).await?;
+    v["ok"] = json!(true);
+    Ok(Json(v))
+}
+
+/// `{from}` (a copy of that draft) or `{subject, text, featured, subjects?}` → a new working copy + its items.
+async fn nl_draft_create(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
+    nl_on(&s)?;
+    let data = json_body(&h, &body)?;
+    let from = data["from"].as_i64();
+    let content = from.is_none().then(|| content_arg(&data));
+    let st = s.clone();
+    nl_blocking(move || {
+        let d = st.host.db.write(|c| crate::drafts::create(c, from, content))?;
+        let items: Vec<Value> = st.host.db.read(|c| newsletter::featured_items(c, &st.inst, &d.featured))?.iter().map(|i| newsletter::item_json(&st.inst, i)).collect();
+        Ok(Json(json!({"ok": true, "draft": d, "items": items})))
+    })
+    .await
+}
+
+/// `{subject, text, featured}` into the edit draft `{id}` (the answer's draft id differs after a fork).
+async fn nl_draft_save(State(s): State<St>, Path(id): Path<i64>, h: HeaderMap, body: Bytes) -> R {
+    nl_on(&s)?;
+    let x = content_arg(&json_body(&h, &body)?);
+    let st = s.clone();
+    let d = nl_blocking(move || st.host.db.write(|c| crate::drafts::save(c, id, &x))).await?;
+    Ok(Json(json!({"ok": true, "draft": d})))
+}
+
+async fn nl_draft_delete(State(s): State<St>, Path(id): Path<i64>) -> R {
+    nl_on(&s)?;
+    let st = s.clone();
+    nl_blocking(move || st.host.db.write(|c| crate::drafts::delete(c, id))).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn nl_draft_restore(State(s): State<St>, Path(id): Path<i64>) -> R {
+    nl_on(&s)?;
+    let st = s.clone();
+    let d = nl_blocking(move || st.host.db.write(|c| crate::drafts::restore(c, id))).await?;
+    Ok(Json(json!({"ok": true, "draft": d})))
 }
 
 async fn nl_stop(State(s): State<St>) -> R {
@@ -747,6 +837,7 @@ async fn nl_unsub(State(s): State<St>, Extension(u): Extension<User>, h: HeaderM
 pub fn routes(host: Arc<Host>, inst: Arc<MailInstance>, transport: Arc<dyn Transport>) -> Router {
     let st = St { host, inst, transport };
     start_auto_recheck(&st);
+    start_newsletter_resume(&st);
     start_inbox_sync(&st);
     router(st)
 }
@@ -802,6 +893,11 @@ pub fn router(st: St) -> Router {
         .route("/newsletter/send", post(nl_send))
         .route("/newsletter/status", get(nl_status))
         .route("/newsletter/stop", post(nl_stop))
+        .route("/newsletter/drafts", get(nl_drafts).post(nl_draft_create))
+        .route("/newsletter/drafts/{id}", post(nl_draft_save).delete(nl_draft_delete))
+        .route("/newsletter/drafts/{id}/restore", post(nl_draft_restore))
+        .route("/newsletter/resume", post(nl_resume))
+        .route("/newsletter/cancel", post(nl_cancel))
         .route("/newsletter/unsub", post(nl_unsub))
         .route_layer(axum::middleware::from_fn_with_state(st.clone(), gate))
         .with_state(st)
@@ -852,6 +948,47 @@ fn start_auto_recheck(st: &St) {
                 Ok(v) if v["checked"].as_i64().unwrap_or(0) > 0 => st.host.emit("mail_send", &[], crate::ID, None),
                 Ok(_) => {}
                 Err(e) => tracing::warn!("mail: auto-recheck sweep panicked: {e}"), // the worker never dies on one bad sweep
+            }
+        }
+    });
+}
+
+/// Every 60 s: continue a waiting newsletter whose time has come (daily reset, rate pause, restart). Only when sending
+/// is on, so a dev server on a DB copy without the fake transport never touches campaigns. At start, a campaign left
+/// `running` by a dead process becomes `waiting` (due at once).
+fn start_newsletter_resume(st: &St) {
+    if !st.inst.features.newsletter || !st.inst.send_enabled() || tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let st = st.clone();
+    tokio::spawn(async move {
+        let s2 = st.clone();
+        match tokio::task::spawn_blocking(move || newsletter::recover_orphans(&s2.host.db, &s2.inst)).await {
+            Ok(Ok(n)) if n > 0 => tracing::info!("mail: {n} newsletter campaign(s) cut off by a restart continue now"),
+            Ok(Err(e)) => tracing::warn!("mail: newsletter orphan recovery failed: {e:#}"),
+            _ => {}
+        }
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let s2 = st.clone();
+            let r = tokio::task::spawn_blocking(move || -> anyhow::Result<bool> {
+                let Some(id) = s2.host.db.read(newsletter::resume_due)? else { return Ok(false) };
+                if let Err(e) = newsletter::resume_campaign(&s2.host.db, &s2.inst, &s2.host.data, s2.transport.as_ref(), id, send::PACE) {
+                    // a campaign that cannot continue must not be retried every minute
+                    let msg: String = e.to_string().chars().take(300).collect();
+                    s2.host.db.write(|c| Ok(c.execute("UPDATE mail_nl_campaign SET state = 'error', note = ?2, finished_at = ?3 WHERE id = ?1 AND state = 'waiting'", rusqlite::params![id, msg, tower_core::now()])?))?;
+                    return Err(e);
+                }
+                Ok(true)
+            })
+            .await;
+            match r {
+                Ok(Ok(true)) => st.host.emit("mail_send", &[], crate::ID, None),
+                Ok(Ok(false)) => {}
+                Ok(Err(e)) => tracing::warn!("mail: newsletter resume: {e:#}"),
+                Err(e) => tracing::warn!("mail: newsletter resume panicked: {e}"), // the worker never dies on one bad pass
             }
         }
     });
@@ -986,5 +1123,36 @@ mod tests {
         assert_eq!(call(&p, "GET", "/followup", None).await.0, StatusCode::NOT_FOUND);
         assert_eq!(call(&p, "GET", "/overview", None).await.0, StatusCode::NOT_FOUND);
         assert_eq!(call(&p, "GET", "/newsletter", None).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn newsletter_drafts_status_resume_over_http() {
+        let t = testutil::db();
+        let f = Arc::new(FakeTransport::new());
+        let r = app(send::tests::live(), &t, f.clone());
+        let (s, v) = call(&r, "POST", "/newsletter/drafts", Some(json!({"subject": "A", "text": "T", "featured": []}))).await;
+        assert_eq!((s, v["draft"]["source"].as_str()), (StatusCode::OK, Some("edit")), "{v}");
+        let id = v["draft"]["id"].as_i64().unwrap();
+        let (_, v) = call(&r, "GET", "/newsletter/drafts", None).await;
+        assert_eq!((v["total"].as_i64(), v["working_id"].as_i64()), (Some(1), Some(id)), "{v}");
+        let (s, v) = call(&r, "POST", &format!("/newsletter/drafts/{id}"), Some(json!({"subject": "B", "text": "T", "featured": []}))).await;
+        assert_eq!((s, v["draft"]["id"].as_i64(), v["draft"]["subject"].as_str()), (StatusCode::OK, Some(id), Some("B")), "{v}");
+        let (s, v) = call(&r, "POST", "/newsletter/drafts", Some(json!({"from": id}))).await;
+        assert_eq!((s, v["draft"]["parent_id"].as_i64()), (StatusCode::OK, Some(id)), "{v}");
+        let id2 = v["draft"]["id"].as_i64().unwrap();
+        let (s, _) = call(&r, "DELETE", &format!("/newsletter/drafts/{id2}"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = call(&r, "POST", &format!("/newsletter/drafts/{id2}/restore"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, v) = call(&r, "GET", "/newsletter/status", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(v["running"].is_boolean() && v["campaign"].is_null() && v["daily"].is_object(), "{v}");
+        let (s, v) = call(&r, "POST", "/newsletter/cancel", Some(json!({"campaign": 999}))).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+        let (s, _) = call(&r, "POST", "/newsletter/resume", Some(json!({"campaign": 999}))).await;
+        assert_ne!(s, StatusCode::OK, "no campaign 999");
+        let wid = t.db.write(|c| crate::drafts::insert_writer(c, "opus", "b", &["W".into()], "T", &[])).unwrap();
+        let (s, _) = call(&r, "POST", &format!("/newsletter/drafts/{wid}"), Some(json!({"subject": "X", "text": "T", "featured": []}))).await;
+        assert_eq!(s, StatusCode::CONFLICT, "a writer draft is never edited");
     }
 }
