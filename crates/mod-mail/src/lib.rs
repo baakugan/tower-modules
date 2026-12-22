@@ -20,6 +20,7 @@ pub mod imap;
 pub mod inbox;
 pub mod legacy;
 pub mod mcp;
+pub mod drafts;
 pub mod newsletter;
 pub mod render;
 pub mod send;
@@ -45,6 +46,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "001_init", sql: include_str!("../migrations/001_init.sql") },
     Migration { name: "002_newsletter_send", sql: include_str!("../migrations/002_newsletter_send.sql") },
     Migration { name: "003_inbox", sql: include_str!("../migrations/003_inbox.sql") },
+    Migration { name: "004_newsletter_drafts_resume", sql: include_str!("../migrations/004_newsletter_drafts_resume.sql") },
 ];
 
 /// UI + server-text language of an instance (ADR 0018).
@@ -238,7 +240,7 @@ pub trait NewsletterSource: Send + Sync {
 
 /// One item a newsletter can feature (host data, see [`FeaturedSource`]): shown in the picker and as one cell of the
 /// mail's 2-column grid — the picture, the title, then `code` and `lines` as small print, the price last in the accent.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FeaturedItem {
     pub id: i64,
     pub title: String,
@@ -261,6 +263,11 @@ pub trait FeaturedSource: Send + Sync {
     fn search(&self, c: &rusqlite::Connection, q: &str, limit: usize) -> anyhow::Result<Vec<FeaturedItem>>;
     /// These ids in this order; unknown or deleted ids are left out.
     fn items(&self, c: &rusqlite::Connection, ids: &[i64]) -> anyhow::Result<Vec<FeaturedItem>>;
+    /// The item's public page (zwerk: its shop page), linked from the mail's picture, title and a „view in shop“
+    /// line; `None` = no link. mod-mail HEAD-checks it before a preview, check or send and drops a 404/410.
+    fn url(&self, _item: &FeaturedItem) -> Option<String> {
+        None
+    }
 }
 
 /// An instance of the mail module — a config value (ADR 0022 §1).
@@ -276,6 +283,9 @@ pub struct MailInstance {
     pub newsletter_source: Option<Arc<dyn NewsletterSource>>,
     /// Items the newsletter can feature (picker + picture grid); `None` = no picker.
     pub featured_source: Option<Arc<dyn FeaturedSource>>,
+    /// Most mails per provider day (UTC) a newsletter pass may send, counting EVERY send of this instance
+    /// (custom and follow-up use the same provider quota); `None` = no own cap (a provider 429 still pauses).
+    pub newsletter_daily_limit: Option<u32>,
     /// Env var that turns live sending on (`"on"`), e.g. `ZWERK_MAIL_SEND`. Off by default.
     pub send_env: &'static str,
     /// Env var that allows Resend reads (Verify / auto-recheck) while sending is off, e.g. `ZWERK_MAIL_VERIFY`.
@@ -290,7 +300,7 @@ pub struct MailInstance {
 
 impl std::fmt::Debug for MailInstance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MailInstance").field("lang", &self.lang).field("identities", &self.identities).field("features", &self.features).field("send_env", &self.send_env).finish()
+        f.debug_struct("MailInstance").field("lang", &self.lang).field("identities", &self.identities).field("features", &self.features).field("send_env", &self.send_env).field("newsletter_daily_limit", &self.newsletter_daily_limit).finish()
     }
 }
 
@@ -305,6 +315,7 @@ impl MailInstance {
             followup_source,
             newsletter_source: None,
             featured_source: None,
+            newsletter_daily_limit: None,
             send_env: "ZWERK_MAIL_SEND",
             verify_env: "ZWERK_MAIL_VERIFY",
             fake_env: "ZWERK_MAIL_FAKE",
@@ -321,6 +332,7 @@ impl MailInstance {
             followup_source: None,
             newsletter_source: None,
             featured_source: None,
+            newsletter_daily_limit: None,
             send_env: "TW_MAIL_SEND",
             verify_env: "TW_MAIL_VERIFY",
             fake_env: "TW_MAIL_FAKE",
@@ -335,6 +347,11 @@ impl MailInstance {
     /// The same instance with a picker of host items for the newsletter (zwerk: Produkte).
     pub fn with_featured_source(mut self, src: Arc<dyn FeaturedSource>) -> MailInstance {
         self.featured_source = Some(src);
+        self
+    }
+    /// The same instance with an own daily cap for newsletter passes (see `newsletter_daily_limit`).
+    pub fn with_newsletter_daily_limit(mut self, n: Option<u32>) -> MailInstance {
+        self.newsletter_daily_limit = n;
         self
     }
     /// The same instance with `template` as the default custom template of identity `key` (a row of that
@@ -515,7 +532,7 @@ mod tests {
     fn module_shape() {
         let m = MailModule::with_transport(testutil::zeitwerk(), Arc::new(FakeTransport::new()));
         assert_eq!((m.id(), m.permission()), ("mail", Some("mail")));
-        assert_eq!(m.migrations().len(), 3);
+        assert_eq!(m.migrations().len(), 4);
         let names: Vec<_> = m.mcp_tools().iter().map(|t| t.name).collect();
         assert_eq!(names, vec!["mail_draft", "mail_preview", "mail_send", "mail_test", "mail_status", "mail_sent_out", "mail_inbox", "mail_read", "mail_brief", "mail_attachments", "mail_inbox_sync"]);
         for t in m.mcp_tools() {
