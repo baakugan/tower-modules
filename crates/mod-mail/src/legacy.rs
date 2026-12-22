@@ -12,7 +12,7 @@
 
 use crate::followup::{self, Cfg};
 use crate::store::{self, KIND_CUSTOM};
-use crate::{MailInstance, newsletter};
+use crate::MailInstance;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;
@@ -375,7 +375,7 @@ pub fn import(db: &Db, inst: &MailInstance, p: &Paths, map: &HostMap, apply: boo
             if let Ok(raw) = std::fs::read_to_string(p.newsletter_dir.join("_newsletter_template.json"))
                 && let Some(t) = serde_json::from_str::<Value>(&raw).ok().and_then(|j| j["text"].as_str().map(str::to_string))
             {
-                put_template(&tx, newsletter::KIND, newsletter::TEMPLATE_NAME, &t, None, None)?;
+                crate::drafts::import_text(&tx, &t)?;
             }
         }
 
