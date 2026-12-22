@@ -615,7 +615,11 @@
           h('div', { class: 'fv-note' }, `Binary file — not shown as text (${fmtSize(f.size)}).`),
           hexView(f));
     }
-    viewer(h('div', {}, head, h('div', { class: 'fv-body' }, body)));
+    const fvBody = h('div', { class: 'fv-body' }, body);
+    // Double-click on the view enters the source editor (Philip 2026-12-22) — the same door as the Edit
+    // button and ⌘E; links and buttons inside the rendered file keep their own clicks.
+    if (root?.writable && EDITABLE.has(f.kind)) fvBody.addEventListener('dblclick', ev => { if (!ev.target.closest('a, button')) startEdit(); });
+    viewer(h('div', {}, head, fvBody));
     F.main.scrollTop = 0;
     if (mount) mount();
     if (hd) {
