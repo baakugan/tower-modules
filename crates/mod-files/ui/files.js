@@ -8,6 +8,20 @@
   'use strict';
   zw.pages.files = { title: 'Files', icon: '📁', show: showFiles };
 
+  /* ⌘E (kernel binding edit.toggle, tower-web app.js): the open file's read view ↔ source editor — the same two
+     doors as the Edit button and Esc, the dirty guard included. False when Files is not the surface or the open
+     file is not editable here, so the keypress stays unclaimed. */
+  zw.registerModule({
+    id: 'files',
+    editToggle() {
+      if (S.page !== 'files' || !S.review || !F.main?.isConnected) return false;
+      if (F.edit) { leaveEdit(); return true; }
+      const root = F.roots?.find(x => x.key === F.info?.root);
+      if (F.info && root?.writable && EDITABLE.has(F.info.kind)) { startEdit(); return true; }
+      return false;
+    },
+  });
+
   const F = {
     roots: null,        // [{key,label,obsidian,writable,abs}]
     home: null,         // {r, p} of TW_FILES_HOME: the file a bare #files opens (null = first root)
