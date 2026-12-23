@@ -578,7 +578,7 @@
       pathCrumb(r, f.path, true),
       metaEl,
       h('button', { type: 'button', class: 'btn sm', title: 'Reload this file from disk', 'aria-label': 'Reload file', onclick: () => reloadFile() }, '↻'),
-      root?.writable && EDITABLE.has(f.kind) ? h('button', { type: 'button', class: 'btn sm primary', title: 'Edit the source here; ⌘S / Ctrl+S or Shift+Enter writes it back (ADR 0039)', onclick: () => startEdit() }, 'Edit') : null,
+      root?.writable && EDITABLE.has(f.kind) ? h('button', { type: 'button', class: 'btn sm primary', title: 'Edit the source here; ⌘S / Ctrl+S, Shift+Enter or ⌘Enter writes it back (ADR 0039)', onclick: () => startEdit() }, 'Edit') : null,
       root?.obsidian ? h('a', { class: 'btn sm', href: `obsidian://open?vault=cmd-center&file=${encodeURIComponent(f.path.replace(/\.md$/, ''))}`, title: 'Open the file in Obsidian (edit it there)' }, 'Open in Obsidian') : null,
       ['markdown', 'code', 'text', 'csv', 'image', 'pdf'].includes(f.kind) ? h('a', { class: 'btn sm', href: f.raw, target: '_blank', rel: 'noopener', title: 'Open the file itself in a new tab' }, 'Open raw') : null,
       h('button', { type: 'button', class: 'btn sm', title: 'Copy the absolute path on the Tower', onclick: () => copyToClipboard(f.abs, 'Path copied') }, 'Copy path'));
@@ -615,7 +615,11 @@
           h('div', { class: 'fv-note' }, `Binary file — not shown as text (${fmtSize(f.size)}).`),
           hexView(f));
     }
-    viewer(h('div', {}, head, h('div', { class: 'fv-body' }, body)));
+    const fvBody = h('div', { class: 'fv-body' }, body);
+    // Double-click on the view enters the source editor (Philip 2026-12-22) — the same door as the Edit
+    // button and ⌘E; links and buttons inside the rendered file keep their own clicks.
+    if (root?.writable && EDITABLE.has(f.kind)) fvBody.addEventListener('dblclick', ev => { if (!ev.target.closest('a, button')) startEdit(); });
+    viewer(h('div', {}, head, fvBody));
     F.main.scrollTop = 0;
     if (mount) mount();
     if (hd) {
@@ -667,7 +671,7 @@
     });
     ta.value = s.text;   // the browser hands a textarea's value back with LF endings, whatever the file had
     const bar = h('div', { class: 'fv-conflict', hidden: true });
-    const saveBtn = h('button', { type: 'button', class: 'btn sm primary', title: 'Write the file on the Tower (⌘S / Ctrl+S, or Shift+Enter)', disabled: true, onclick: () => saveEdit(false) }, 'Save');
+    const saveBtn = h('button', { type: 'button', class: 'btn sm primary', title: 'Write the file on the Tower (⌘S / Ctrl+S, Shift+Enter or ⌘Enter)', disabled: true, onclick: () => saveEdit(false) }, 'Save');
     const cancelBtn = h('button', { type: 'button', class: 'btn sm', title: 'Back to the view (Esc)', onclick: () => leaveEdit() }, 'Cancel');
     const e = { r: s.root, p: s.path, name, sha: s.sha, eol: s.eol, base: s.text, disk: null, busy: false, ta, mark, status, bar, saveBtn };
     const box = h('div', { class: 'fved' },
@@ -677,7 +681,7 @@
         status, saveBtn, cancelBtn),
       bar, ta,
       h('div', { class: 'fv-edit-foot' }, pos, h('span', { class: 'grow' }),
-        h('span', { class: 'hint' }, 'Shift+Enter saves · Enter newline · Esc closes')));
+        h('span', { class: 'hint' }, 'Shift+Enter or ⌘Enter saves · Enter newline · Esc closes')));
     box.addEventListener('keydown', editKeys);
     F.main.replaceChildren(box);
     F.main.scrollTop = 0;
@@ -703,17 +707,17 @@
   }
 
   /** Keys inside the editor. ⌘S / Ctrl+S saves from anywhere in it (the browser's own save-page dialog is the
-   *  wrong answer here); Shift+Enter saves and closes back to the view, Enter inserts a newline (Philip,
-   *  2026-12-22 — reversing his 2026-12-04 Enter-saves call); Esc closes it. Plain S stays the kernel's: WASD
-   *  hold-to-scroll is inert inside a textarea and no kernel binding owns 's' (keys.js), so the keystroke
-   *  reaches the file untouched. */
+   *  wrong answer here); Shift+Enter and ⌘Enter / Ctrl+Enter save and close back to the view — the confirm
+   *  chord, Philip 2026-12-22 — Enter inserts a newline (reversing his 2026-12-04 Enter-saves call); Esc
+   *  closes it. Plain S stays the kernel's: WASD hold-to-scroll is inert inside a textarea and no kernel
+   *  binding owns 's' (keys.js), so the keystroke reaches the file untouched. */
   function editKeys(ev) {
     const e = F.edit;
     if (!e) return;
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 's') { ev.preventDefault(); ev.stopPropagation(); saveEdit(false); return; }
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); leaveEdit(); return; }
     if (ev.target !== e.ta) return;
-    if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); ev.stopPropagation(); saveEdit(false); if (!dirty()) leaveEdit(); }
+    if (ev.key === 'Enter' && (ev.shiftKey || ev.ctrlKey || ev.metaKey) && !ev.altKey) { ev.preventDefault(); ev.stopPropagation(); saveEdit(false); if (!dirty()) leaveEdit(); }
   }
 
   async function saveEdit(overwrite) {
