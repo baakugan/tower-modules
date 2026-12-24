@@ -746,6 +746,14 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        if let Some(r) = tower_core::css_lint::report(FilesModule.id(), &tower_core::css_lint::lint_module(&FilesModule)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
+
     fn fx() -> (tempfile::TempDir, Files) {
         let d = tempfile::tempdir().unwrap();
         let w = |p: &str, s: &[u8]| {

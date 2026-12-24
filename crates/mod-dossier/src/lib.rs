@@ -482,6 +482,15 @@ pub(crate) mod testutil {
 mod tests {
     use super::*;
 
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = DossierModule::new(DossierInstance::private());
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
+
     #[test]
     fn module_shape_and_seed() {
         let t = testutil::db();

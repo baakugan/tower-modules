@@ -508,6 +508,15 @@ pub(crate) mod testutil {
 mod tests {
     use super::*;
 
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = MailModule::new(MailInstance::private());
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
+
     #[test]
     fn identity_ownership_and_env_flag() {
         let z = testutil::zeitwerk();
