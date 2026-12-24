@@ -61,7 +61,7 @@
     const href = `#modlab&x=${e.slug}`;
     // an SVG icon is painted in the text colour through a mask (dark and light theme alike); a PNG keeps its colours
     const icon = !e.icon ? h('span', { class: 'ml-mono', 'aria-hidden': 'true' }, mlMono(e.title))
-      : e.icon.endsWith('.svg') ? h('span', { class: 'ml-ico', style: `mask-image:url("${asset(e.slug, e.icon)}")` })
+      : e.icon.endsWith('.svg') ? h('span', { class: 'ml-ico', vars: { '--ml-icon': `url("${asset(e.slug, e.icon)}")` } })
       : h('img', { class: 'ml-img', src: asset(e.slug, e.icon), alt: '' });
     const rows = [[mlT('status'), mlT(e.status) ?? e.status], [mlT('created'), e.created], [mlT('backend'), mlT(e.has_backend ? 'yes' : 'no')]];
     if (e.plan) rows.push([mlT('plan'), e.plan]);
@@ -125,7 +125,7 @@
     try { [html, css] = await Promise.all([e.html ? mlText(slug, 'index.html') : '', e.css ? mlText(slug, 'style.css') : '']); }
     catch (err) { fail(err); return; }
     if (seq !== ML.seq || !onPage()) return;
-    const root = h('div', { 'data-modlab': slug });
+    const root = h('div', { class: 'ml-x', 'data-modlab': slug });
     let inner = root, style = null;
     if (e.isolate === 'shadow') {
       // clean slate: only /app.css (theme tokens, .btn) inside; kernel tooltips and delegated handlers do not reach in

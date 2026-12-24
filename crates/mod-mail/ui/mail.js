@@ -177,20 +177,23 @@ ui.pages.mail = { title: mt('title'), icon: '✉️', show: showMail, gear: mlGe
   crumbs: () => ML.tab === 'newsletter' ? [{ t: mt('tab.newsletter'), href: '#mail&tab=newsletter' }, { t: mt(ML.sub === 'stats' ? 'tab.nl_stats' : 'tab.nl_write'), cur: true }] : [] };
 
 /* ── shared bits ──────────────────────────────────────────────────────────────────────────────── */
-/* The page's look is the Start page's (app.css): .scroll box, .ui-head section headings, .start grid of .scard cards.
-   Only what the kernel has no class for lives in ui/mail.css (Module::ui_css, served in /modules.css). */
-const mlTd = (...k) => h('td', {}, ...k);
-const mlTable = (heads, rows) => h('table', { class: 'mail-tbl' }, h('thead', {}, h('tr', {}, heads.map(k => h('th', {}, k)))), h('tbody', {}, rows));
-const mlRow = (...k) => h('div', { class: 'mail-row' }, ...k);
+/* The page's look is the kernel kit (components.css): .scroll box, .ui-head headings, .ui-table tables, .ui-panel
+   sections, .scard figure cards in .ui-tiles. Only what the kit has no class for lives in ui/mail.css (Module::ui_css,
+   served in /modules.css). */
+const mlRow = (...k) => h('div', { class: 'ui-inline mail-row' }, ...k);
 const mlHint = (...k) => h('span', { class: 'mail-hint' }, ...k);
 const mlP = txt => h('p', { class: 'mail-p' }, txt);
-const mlH = txt => h('div', { class: 'ui-head', style: 'margin-top:22px' }, txt);
-/** One section of a page: the Start page's .ui-head heading, then its body. Inside .mail-steps it gets its number. */
-const mlSec = (title, ...k) => h('section', { class: 'mail-sec' }, h('div', { class: 'ui-head' }, title), ...k);
-/** A figure card in the Start page's look (.start grid of .scard): icon, label, sub line, the number. */
+const mlH = txt => h('div', { class: 'ui-head mail-h' }, txt);
+/** The "sending is off" line of every page that can send. */
+const mlOff = () => (ML.cfg.send_enabled ? null : h('p', { class: 'mail-warn' }, mt('c.send_off', { env: ML.cfg.send_env })));
+/** One section of a page as a kit panel: title head, then its body. Inside .mail-steps it gets its number. */
+const mlSec = (title, ...k) => { const s = ui.panel(title, null, h('div', { class: 'ui-panel-b' }, ...k)); s.classList.add('mail-sec'); return s; };
+/** A figure card in the Start page's look (.scard): icon, label, sub line, the number. */
 const mlStat = (icon, label, value, sub) => h('div', { class: 'scard' }, h('span', { class: 'ic' }, icon),
   h('div', { class: 'grow' }, h('div', { class: 'nm' }, label), sub ? h('div', { class: 'muted small', title: sub }, sub) : null), h('span', { class: 'n' }, String(value ?? '—')));
-const mlCards = (...cards) => h('div', { class: 'start mail-cards' }, ...cards);
+const mlCards = (...cards) => h('div', { class: 'ui-tiles mail-cards' }, ...cards);
+/** A campaign's state as a kit state label. */
+const mlState = k => ui.state(mt(`st.${k.state}`, { at: mlWhen(k.resume_at) }), { running: 'ok', waiting: 'warn', done: 'quiet', error: 'bad' }[k.state] || '');
 const mlValid = a => /^[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}$/.test((a || '').trim());
 const mlWhen = s => String(s || '').replace('T', ' ').slice(0, 16);
 
@@ -202,20 +205,16 @@ function mlStopPolls() { clearTimeout(ML.poll); ML.poll = null; clearInterval(ML
 async function mlGear() {
   let g;
   try { g = await api(`${MAIL_API}/gate`); } catch (e) { return fail(e); }
-  const inp = 'width:100%;box-sizing:border-box;font:inherit;font-size:var(--fs-sm);padding:6px 8px;border:1px solid var(--line-strong);background:var(--bg);color:var(--fg)';
-  const ta = v => h('textarea', { rows: 6, spellcheck: 'false', style: `${inp};resize:vertical` }, v);
+  const ta = v => h('textarea', { class: 'inp', rows: 6, spellcheck: 'false' }, v);
   const own = ta((g.own || []).join('\n'));
   const tr = ta((g.trusted || []).join('\n'));
   const ids = (ML.cfg && ML.cfg.identities) || [];
   const fromIn = [], replyIn = [];
   const idRows = ids.map(i => {
-    const f = h('input', { type: 'text', value: i.from || '', style: inp });
-    const r = h('input', { type: 'text', value: i.reply_to || '', style: inp });
+    const f = h('input', { class: 'inp', type: 'text', value: i.from || '' });
+    const r = h('input', { class: 'inp', type: 'text', value: i.reply_to || '' });
     fromIn.push(f); replyIn.push(r);
-    return h('div', { style: 'margin:8px 0' },
-      h('div', { class: 'muted', style: 'font-size:var(--fs-sm);margin-bottom:2px' }, i.key),
-      h('label', { style: 'display:block;margin:4px 0 2px' }, mt('gate.from')), f,
-      h('label', { style: 'display:block;margin:4px 0 2px' }, mt('gate.reply')), r);
+    return h('div', { class: 'ui-stack mail-tight' }, h('div', { class: 'mail-hint' }, i.key), ui.field(mt('gate.from'), f), ui.field(mt('gate.reply'), r));
   });
   const prev = document.activeElement;
   const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); prev?.focus?.(); };
@@ -227,14 +226,13 @@ async function mlGear() {
     catch (e) { fail(e); }
   } }, mt('gate.save'));
   const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
-    h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true', 'aria-label': mt('gear') },
-      h('h3', { style: 'margin:0 0 6px;font-size:1em' }, mt('gear')),
-      h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.ids')), ...idRows,
-      h('p', { class: 'muted', style: 'margin:4px 0 10px;font-size:var(--fs-sm)' }, mt('gate.ids_hint')),
-      h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.own')), own,
-      h('p', { class: 'muted', style: 'margin:4px 0 10px;font-size:var(--fs-sm)' }, mt('gate.own_hint')),
-      h('label', { style: 'display:block;margin:10px 0 4px;font-weight:600' }, mt('gate.trusted')), tr,
-      h('p', { class: 'muted', style: 'margin:4px 0 12px;font-size:var(--fs-sm)' }, mt('gate.trusted_hint')),
+    h('div', { class: 'ask mail-gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': mt('gear') },
+      h('h3', { class: 'mail-gate-t' }, mt('gear')),
+      h('div', { class: 'ui-stack mail-gate-b' },
+        // the identities are several inputs: a field group, not one <label>
+        h('div', { class: 'ui-field' }, h('span', { class: 'ui-field-l' }, mt('gate.ids')), ...idRows, h('span', { class: 'ui-field-hint' }, mt('gate.ids_hint'))),
+        ui.field(mt('gate.own'), own, mt('gate.own_hint')),
+        ui.field(mt('gate.trusted'), tr, mt('gate.trusted_hint'))),
       h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: done }, t('cancel')), save)));
   document.addEventListener('keydown', kd, true);
   document.body.append(bg); (fromIn[0] || own).focus();
@@ -304,8 +302,8 @@ function mlOpen(tab, sub, push) {
 /* ── Custom ──────────────────────────────────────────────────────────────────────────────────── */
 function mlCustom(sc) {
   const status = mlHint(); const importStatus = mlHint();
-  const file = h('input', { type: 'file', accept: 'application/json,.json', style: 'display:none' });
-  const paste = h('textarea', { class: 'inp', spellcheck: 'false', style: 'width:100%;max-width:820px;height:110px;font:var(--fs-sm)/1.5 var(--font-mono)',
+  const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
+  const paste = h('textarea', { class: 'inp mail-code mail-paste', spellcheck: 'false',
     placeholder: '{"template":"default","mails":[{"id":"a1","name":"Anna Müller","to":"anna@example.com","placeholders":{"gutschein":"ZW-2026-4711"}}]}' });
   const doImport = async text => {
     let payload; try { payload = JSON.parse(text); } catch (e) { toast(`JSON: ${e.message}`, 'err'); return; }
@@ -315,18 +313,18 @@ function mlCustom(sc) {
     await mlLoadQueue(body);
   };
   file.onchange = async () => { const f = file.files[0]; if (f) await doImport(await f.text()); file.value = ''; };
-  const drop = h('div', { style: 'border:1px dashed var(--line-strong);border-radius:var(--radius);padding:14px;max-width:820px' },
+  const drop = h('div', { class: 'mail-drop ui-stack' },
     h('div', {}, h('b', {}, mt('c.drop')), ' ', mlHint(mt('c.or')), ' ', h('button', { class: 'btn sm', onclick: () => file.click() }, mt('c.pick')), file),
-    h('div', { class: 'muted', style: 'margin:8px 0 4px;font-size:var(--fs-sm)' }, mt('c.paste')), paste,
-    mlRow(h('button', { class: 'btn primary', onclick: () => doImport(paste.value) }, mt('c.import_paste')),
+    ui.field(mt('c.paste'), paste),
+    h('div', { class: 'ui-inline' }, h('button', { class: 'btn primary', onclick: () => doImport(paste.value) }, mt('c.import_paste')),
       h('button', { class: 'btn', onclick: async () => { const s = await api(`${MAIL_API}/custom/schema`).catch(fail); if (s) paste.value = JSON.stringify(s.sample, null, 2); } }, mt('c.load_sample')),
       h('a', { class: 'btn', href: `${MAIL_API}/custom/sample.json`, download: 'custom-sample.json' }, mt('c.download_sample')), importStatus));
-  drop.addEventListener('dragover', e => { e.preventDefault(); drop.style.borderColor = 'var(--accent)'; });
-  drop.addEventListener('dragleave', () => { drop.style.borderColor = ''; });
-  drop.addEventListener('drop', async e => { e.preventDefault(); drop.style.borderColor = ''; const f = e.dataTransfer.files[0]; if (f) await doImport(await f.text()); });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => { drop.classList.remove('over'); });
+  drop.addEventListener('drop', async e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) await doImport(await f.text()); });
 
-  const contract = h('pre', { class: 'mono', style: 'white-space:pre-wrap;font-size:var(--fs-sm);max-width:820px;max-height:360px;overflow:auto;margin:6px 0' });
-  const det = h('details', { style: 'margin:12px 0;max-width:820px' }, h('summary', { style: 'cursor:pointer' }, h('b', {}, mt('c.contract')), ' — ', mlHint(mt('c.contract_hint'))), contract);
+  const contract = h('pre', { class: 'mono mail-contract' });
+  const det = h('details', { class: 'mail-det' }, h('summary', {}, h('b', {}, mt('c.contract')), ' — ', mlHint(mt('c.contract_hint'))), contract);
   det.addEventListener('toggle', async () => {
     if (!det.open || contract.textContent) return;
     const s = await api(`${MAIL_API}/custom/schema`).catch(fail);
@@ -335,15 +333,14 @@ function mlCustom(sc) {
 
   const off = !ML.cfg.send_enabled;
   const sendBtn = h('button', { class: 'btn primary', disabled: off, onclick: () => mlSendOrStop(sendBtn, status, body) }, mt('c.send'));
-  const testTo = h('input', { class: 'inp', type: 'email', placeholder: 'test@example.com', style: 'max-width:230px', value: ML.cfg.test_to || '' });
+  const testTo = h('input', { class: 'inp mail-to', type: 'email', placeholder: 'test@example.com', value: ML.cfg.test_to || '' });
   const testBtn = h('button', { class: 'btn', disabled: off, onclick: () => mlTest({ to: testTo.value, template: ML.tpl }) }, mt('c.test'));
   ML.testTo = testTo;
-  const filter = h('input', { class: 'inp', placeholder: mt('c.filter'), style: 'max-width:330px', value: ML.q, oninput: () => { ML.q = filter.value; mlRenderQueue(body); } });
+  const filter = h('input', { class: 'inp mail-q', placeholder: mt('c.filter'), value: ML.q, oninput: () => { ML.q = filter.value; mlRenderQueue(body); } });
   const legend = h('span', {});
   const body = h('div', {}); body._legend = legend; body._status = status;
 
-  sc.append(mlP(mt('c.intro')), drop, det,
-    off ? h('p', { style: 'color:var(--warn);margin:8px 0' }, mt('c.send_off', { env: ML.cfg.send_env })) : null,
+  sc.append(mlP(mt('c.intro')), drop, det, mlOff(),
     mlRow(sendBtn, mlHint(mt('c.test_to')), testTo, testBtn, status),
     mlRow(filter, legend, h('button', { class: 'btn sm', onclick: () => mlLoadQueue(body) }, mt('c.reload'))),
     body, h('div', { id: 'ml-preview' }), mlTemplateEditor());
@@ -366,31 +363,31 @@ function mlRenderQueue(body) {
   const q = ML.q.trim().toLowerCase();
   const rows = r.rows.filter(x => !q || [x.id, x.name, x.to_email, x.preview_subject].some(s => (s || '').toLowerCase().includes(q)));
   body.innerHTML = '';
-  if (!r.rows.length) { body.append(h('div', { class: 'empty-state' }, mt('c.empty'))); return; }
-  if (!rows.length) { body.append(h('div', { class: 'empty-state' }, mt('c.none_match'))); return; }
+  if (!r.rows.length) { body.append(ui.empty(mt('c.empty'))); return; }
+  if (!rows.length) { body.append(ui.empty(mt('c.none_match'))); return; }
+  const xs = (...k) => h('div', { class: 'muted mail-xs' }, ...k);
   const tr = rows.map(x => {
     const cb = h('input', { type: 'checkbox', disabled: x.state !== 'ready' });
     cb.checked = ML.sel.has(x.id);
     cb.onchange = () => { if (cb.checked) ML.sel.add(x.id); else ML.sel.delete(x.id); };
-    const color = x.state === 'ready' ? 'var(--ok)' : x.state === 'error' ? 'var(--bad)' : 'var(--muted)';
-    const stateCell = mlTd(h('b', { style: `color:${color}` }, mt(`state.${x.state}`)),
-      (x.errors || []).length && x.state !== 'sent' ? h('div', { class: 'muted', style: 'font-size:var(--fs-xs);max-width:360px' }, x.errors.join('; ')) : null,
-      x.note ? h('div', { class: 'muted', style: 'font-size:var(--fs-xs);max-width:360px' }, x.note) : null);
-    const acts = mlTd(h('span', { style: 'display:flex;gap:4px;flex-wrap:wrap' },
+    const tone = x.state === 'ready' ? 'ok' : x.state === 'error' ? 'bad' : '';
+    const stateCell = [ui.state(mt(`state.${x.state}`), tone),
+      (x.errors || []).length && x.state !== 'sent' ? h('div', { class: 'muted mail-xs mail-note' }, x.errors.join('; ')) : null,
+      x.note ? h('div', { class: 'muted mail-xs mail-note' }, x.note) : null];
+    const acts = h('span', { class: 'ui-inline mail-tight' },
       h('button', { class: 'btn sm', onclick: () => mlPreview(x.id) }, mt('c.preview')),
       h('button', { class: 'btn sm', disabled: !ML.cfg.send_enabled, onclick: () => mlTest({ to: ML.testTo?.value, id: x.id }) }, mt('c.test')),
       x.state === 'error' ? h('button', { class: 'btn sm', onclick: () => mlAct(x.id, 'ready', body) }, mt('c.rearm')) : null,
       x.state === 'ready' ? h('button', { class: 'btn sm', onclick: () => mlAct(x.id, 'error', body) }, mt('c.block')) : null,
-      h('button', { class: 'btn sm danger', onclick: async () => { if (await ask(mt('c.remove_q', { id: x.id }), mt('c.remove'))) mlAct(x.id, 'remove', body); } }, mt('c.remove'))));
-    const row = h('tr', { style: x.state === 'ready' ? 'cursor:pointer' : '', 'data-q': qPay({ k: 'token', t: `@${M.app?.name || ''}/mail:${x.id}` }) }, mlTd(cb), mlTd(x.name || '—', h('div', { class: 'muted mono', style: 'font-size:var(--fs-xs)' }, x.id)),
-      mlTd(x.to_email, x.cc ? h('div', { class: 'muted', style: 'font-size:var(--fs-xs)' }, `cc ${x.cc}`) : null, x.bcc ? h('div', { class: 'muted', style: 'font-size:var(--fs-xs)' }, `bcc ${x.bcc}`) : null),
-      mlTd(x.preview_subject || h('span', { class: 'muted' }, '—'), (x.attachments || []).length ? h('div', { class: 'muted', style: 'font-size:var(--fs-xs)' }, `📎 ${x.attachments.map(a => a.filename).join(', ')}`) : null),
-      mlTd(x.identity || ''), stateCell, acts);
-    // whole row toggles the checkbox (dev-guide); buttons and inputs keep their own action
-    row.addEventListener('click', e => { if (e.target.closest('input, button, a') || cb.disabled) return; cb.click(); });
-    return row;
+      h('button', { class: 'btn sm danger', onclick: async () => { if (await ask(mt('c.remove_q', { id: x.id }), mt('c.remove'))) mlAct(x.id, 'remove', body); } }, mt('c.remove')));
+    return { cb, open: !cb.disabled, q: qPay({ k: 'token', t: `@${M.app?.name || ''}/mail:${x.id}` }), cells: [cb, [x.name || '—', h('div', { class: 'muted mono mail-xs' }, x.id)],
+      [x.to_email, x.cc ? xs(`cc ${x.cc}`) : null, x.bcc ? xs(`bcc ${x.bcc}`) : null],
+      [x.preview_subject || h('span', { class: 'muted' }, '—'), (x.attachments || []).length ? xs(`📎 ${x.attachments.map(a => a.filename).join(', ')}`) : null],
+      x.identity || '', stateCell, acts] };
   });
-  body.append(mlTable(['', mt('c.col.name'), mt('c.col.to'), mt('c.col.subject'), mt('c.col.identity'), mt('c.col.state'), ''], tr));
+  // a ready row's click toggles its checkbox (dev-guide); buttons, links and the checkbox keep their own action
+  body.append(ui.table({ cols: ['', mt('c.col.name'), mt('c.col.to'), mt('c.col.subject'), mt('c.col.identity'), mt('c.col.state'), ''].map(label => ({ label })),
+    rows: tr, auto: true, onOpen: (o, e) => { if (!e.target.closest('input')) o.cb.click(); } }));
 }
 
 async function mlAct(id, action, body) {
@@ -403,14 +400,13 @@ async function mlPreview(id) {
   const box = $('#ml-preview'); if (!box) return;
   const r = await api(`${MAIL_API}/custom/preview?id=${encodeURIComponent(id)}`).catch(fail); if (!r) return;
   box.innerHTML = '';
-  const head = (k, v) => v ? h('div', {}, h('span', { class: 'muted', style: 'display:inline-block;width:90px' }, k), v) : null;
   box.append(mlH(mt('c.preview_of', { id })),
-    r.ok ? h('div', { style: 'max-width:820px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0' },
-      head(mt('c.from'), r.identity), head(mt('c.col.to'), r.to), head(mt('c.cc'), r.cc), head(mt('c.bcc'), r.bcc),
-      head(mt('c.files'), (r.attachments || []).map(a => a.filename).join(', ')),
-      head(mt('c.col.subject'), h('b', {}, r.subject)),
-      h('pre', { style: 'white-space:pre-wrap;font:var(--fs-sm2)/1.55 var(--font-sans, inherit);margin:10px 0 0' }, r.text))
-      : h('p', { style: 'color:var(--bad)' }, r.error));
+    r.ok ? h('div', { class: 'mail-pv' },
+      ui.kv([r.identity && [mt('c.from'), r.identity], r.to && [mt('c.col.to'), r.to], r.cc && [mt('c.cc'), r.cc], r.bcc && [mt('c.bcc'), r.bcc],
+        (r.attachments || []).length && [mt('c.files'), r.attachments.map(a => a.filename).join(', ')],
+        [mt('c.col.subject'), h('b', {}, r.subject)]]),
+      h('pre', { class: 'mail-text' }, r.text))
+      : h('p', { class: 'mail-bad' }, r.error));
   box.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -464,10 +460,10 @@ async function mlWatchRun(btn, status, body, quiet) {
 
 function mlTemplateEditor() {
   const box = h('div', {});
-  const sel = h('select', { class: 'inp', style: 'max-width:220px' });
-  const newName = h('input', { class: 'inp', placeholder: mt('c.tpl_new'), style: 'max-width:200px' });
+  const sel = h('select', { class: 'inp mail-sel' });
+  const newName = h('input', { class: 'inp mail-sel', placeholder: mt('c.tpl_new') });
   const hint = mlHint();
-  const text = h('textarea', { class: 'inp', spellcheck: 'false', style: 'width:100%;max-width:820px;height:320px;font:var(--fs-sm)/1.55 var(--font-mono)' });
+  const text = h('textarea', { class: 'inp mail-code mail-tpl', spellcheck: 'false' });
   const saveStatus = mlHint();
   const load = async name => {
     const r = await api(`${MAIL_API}/custom/templates?name=${encodeURIComponent(name || ML.tpl)}`).catch(fail); if (!r) return;
@@ -489,8 +485,8 @@ function mlTemplateEditor() {
 
 /* ── Sent Out ────────────────────────────────────────────────────────────────────────────────── */
 function mlSent(sc) {
-  const filters = h('span', { style: 'display:inline-flex;gap:4px;flex-wrap:wrap' });
-  const q = h('input', { class: 'inp', placeholder: mt('s.filter'), style: 'max-width:260px', value: ML.so.q });
+  const filters = h('span', { class: 'ui-inline mail-tight' });
+  const q = h('input', { class: 'inp mail-q', placeholder: mt('s.filter'), value: ML.so.q });
   let deb; q.oninput = () => { clearTimeout(deb); deb = setTimeout(() => { ML.so.q = q.value; ML.so.offset = 0; mlLoadSent(parts); }, 250); };
   const status = mlHint();
   const verify = h('button', { class: 'btn', disabled: !ML.cfg.verify_enabled, title: ML.cfg.verify_enabled ? '' : mt('s.verify_off'), onclick: async () => {
@@ -500,7 +496,7 @@ function mlSent(sc) {
     if (d) status.textContent = d.unavailable ? mt('s.unavailable') : mt('s.checked', { c: d.checked, k: d.cached, s: d.skipped }) + (d.errors ? mt('s.errors', { n: d.errors }) : '');
     mlLoadSent(parts);
   } }, mt('s.verify'));
-  const summary = h('div', { style: 'margin:6px 0' });
+  const summary = h('div', { class: 'mail-sum' });
   const table = h('div', {});
   const prev = h('button', { class: 'btn', onclick: () => { ML.so.offset = Math.max(0, ML.so.offset - ML.so.limit); mlLoadSent(parts); } }, mt('s.newer'));
   const next = h('button', { class: 'btn', onclick: () => { ML.so.offset += ML.so.limit; mlLoadSent(parts); } }, mt('s.older'));
@@ -529,20 +525,20 @@ async function mlLoadSent(p, quiet) {
   p.page.textContent = d.count ? mt('s.rows', { a: d.offset + 1, b: d.offset + d.count, n: d.total }) : '';
   p.prev.disabled = d.offset <= 0; p.next.disabled = d.offset + d.count >= d.total;
   p.table.innerHTML = '';
-  if (!d.total && ML.so.category === 'all' && !ML.so.q) { p.table.append(h('div', { class: 'empty-state' }, mt('s.empty'))); return; }
-  if (!d.count) { p.table.append(h('div', { class: 'empty-state' }, mt('s.none_match'))); return; }
+  if (!d.total && ML.so.category === 'all' && !ML.so.q) { p.table.append(ui.empty(mt('s.empty'))); return; }
+  if (!d.count) { p.table.append(ui.empty(mt('s.none_match'))); return; }
   const when = s => (s || '').replace('T', ' ');
-  p.table.append(mlTable([mt('s.col.status'), mt('s.col.recipient'), mt('s.col.subject'), mt('s.col.kind'), mt('s.col.to'), mt('s.col.id'), mt('s.col.sent'), mt('s.col.check')],
-    d.rows.map(r => h('tr', {},
-      mlTd(h('b', {}, r.emoji), ' ', r.label, r.repair ? h('div', {}, h('span', { class: 'chip' }, mt('s.repair'))) : null),
-      mlTd(r.customer || ''),
-      mlTd(r.subject_known ? r.subject : h('span', { class: 'muted' }, r.subject)),
-      mlTd(r.category_label),
-      mlTd(r.to_email || ''),
-      mlTd(r.resend_id ? h('code', { class: 'mono', style: 'font-size:var(--fs-xs)' }, r.resend_id) : h('span', { class: 'muted' }, '—')),
-      mlTd(when(r.when)),
-      mlTd(r.checked_at ? when(r.checked_at) : h('span', { class: 'muted' }, mt('s.never')),
-        r.send_error || r.check_error ? h('div', { style: 'color:var(--bad);font-size:var(--fs-xs)' }, r.send_error || r.check_error) : null)))));
+  p.table.append(ui.table({ auto: true, cols: ['s.col.status', 's.col.recipient', 's.col.subject', 's.col.kind', 's.col.to', 's.col.id', 's.col.sent', 's.col.check'].map(k => ({ label: mt(k) })),
+    rows: d.rows.map(r => [
+      [h('b', {}, r.emoji), ' ', r.label, r.repair ? h('div', {}, h('span', { class: 'chip' }, mt('s.repair'))) : null],
+      r.customer || '',
+      r.subject_known ? r.subject : h('span', { class: 'muted' }, r.subject),
+      r.category_label,
+      r.to_email || '',
+      r.resend_id ? h('code', { class: 'mono mail-xs' }, r.resend_id) : h('span', { class: 'muted' }, '—'),
+      when(r.when),
+      [r.checked_at ? when(r.checked_at) : h('span', { class: 'muted' }, mt('s.never')),
+        r.send_error || r.check_error ? h('div', { class: 'mail-bad mail-xs' }, r.send_error || r.check_error) : null]]) }));
 }
 
 /* ── Overview (zwerk) ────────────────────────────────────────────────────────────────────────── */
@@ -553,32 +549,31 @@ async function mlOverview(sc) {
   sc.append(mlCards(mlStat('👥', mt('o.clients'), c.clients), mlStat('📧', mt('o.with_email'), c.with_email), mlStat('★', mt('o.good'), c.good_customer),
     mlStat('✓', mt('o.mail_sent'), c.mail_sent), mlStat('📒', mt('o.ledger'), l.total), mlStat('🛠', mt('o.repairs'), l.pending_repairs),
     mlStat('🕒', mt('o.last_send'), mlWhen(l.last_send).slice(0, 10) || '—', mlWhen(l.last_send).slice(11)), mlStat('📥', mt('o.queue'), (d.queue || {}).total), mlStat('⧉', mt('o.dups'), c.duplicate_emails)));
-  const panel = (title, heads, rows) => h('section', { class: 'mail-sec', style: 'flex:1 1 280px;min-width:260px;margin-top:0' }, h('div', { class: 'ui-head' }, title), mlTable(heads, rows));
-  const wrap = h('div', { style: 'display:flex;gap:24px;flex-wrap:wrap;max-width:1100px;margin-top:22px' });
+  const panel = (title, heads, rows) => ui.panel(title, null, ui.table({ auto: true, cols: heads.map(label => ({ label, num: label === 'n' })), rows }));
+  const wrap = h('div', { class: 'ui-tiles mail-ov' });
   wrap.append(
-    panel(mt('o.kinds'), ['', 'n'], (c.order_kinds || []).map(x => h('tr', {}, mlTd(x.value || mt('o.empty')), mlTd(String(x.n))))),
-    panel(mt('o.years'), ['', 'n'], (c.purchases_by_year || []).map(x => h('tr', {}, mlTd(x.year || mt('o.empty')), mlTd(String(x.n))))),
-    panel(mt('o.matrix'), ['good_customer', 'mail_sent', 'n'], (c.matrix || []).map(x => h('tr', {}, mlTd(String(x.good_customer)), mlTd(String(x.mail_sent)), mlTd(String(x.n))))));
+    panel(mt('o.kinds'), ['', 'n'], (c.order_kinds || []).map(x => [x.value || mt('o.empty'), String(x.n)])),
+    panel(mt('o.years'), ['', 'n'], (c.purchases_by_year || []).map(x => [x.year || mt('o.empty'), String(x.n)])),
+    panel(mt('o.matrix'), ['good_customer', 'mail_sent', 'n'], (c.matrix || []).map(x => [String(x.good_customer), String(x.mail_sent), String(x.n)])));
   sc.append(wrap);
 }
 
 /* ── Follow-up (zwerk) ───────────────────────────────────────────────────────────────────────── */
 function mlFollowup(sc) {
-  const rule = h('div', { class: 'mono', style: 'font-size:var(--fs-sm);max-width:900px;margin:4px 0 10px;padding:8px;border:1px solid var(--line);border-radius:var(--radius)' });
+  const rule = h('div', { class: 'mono mail-rule' });
   const counts = h('span', {}); const status = mlHint(); const last = mlHint();
   const off = !ML.cfg.send_enabled;
   const sendBtn = h('button', { class: 'btn primary', disabled: off, onclick: () => mlFuSendOrStop(sendBtn, status, last, body) }, mt('f.send'));
-  const testTo = h('input', { class: 'inp', type: 'email', placeholder: 'test@example.com', style: 'max-width:230px', value: ML.cfg.followup_test_to || '' });
+  const testTo = h('input', { class: 'inp mail-to', type: 'email', placeholder: 'test@example.com', value: ML.cfg.followup_test_to || '' });
   const testBtn = h('button', { class: 'btn', disabled: off, onclick: async () => {
     const to = testTo.value.trim(); if (!mlValid(to)) { toast(mt('c.bad_to'), 'warn'); return; }
     const r = await api(`${MAIL_API}/followup/test`, { body: { to } }).catch(fail); if (!r) return;
     if (r.ok) { ML.cfg.followup_test_to = to; toast(mt('c.test_ok', { to })); } else toast(r.unknown ? mt('c.test_unknown', { to }) : r.error, r.unknown ? 'warn' : 'err');
   } }, mt('f.test'));
-  const filter = h('input', { class: 'inp', placeholder: mt('f.filter'), style: 'max-width:300px', value: ML.fq || '' });
+  const filter = h('input', { class: 'inp mail-q', placeholder: mt('f.filter'), value: ML.fq || '' });
   let deb; filter.oninput = () => { clearTimeout(deb); deb = setTimeout(() => { ML.fq = filter.value; mlFuLoad(body); }, 250); };
   const body = h('div', {}); body._rule = rule; body._counts = counts; body._limit = mlHint();
-  sc.append(mlP(mt('f.intro')), h('div', {}, h('b', {}, mt('f.rule'))), rule,
-    off ? h('p', { style: 'color:var(--warn);margin:8px 0' }, mt('c.send_off', { env: ML.cfg.send_env })) : null,
+  sc.append(mlP(mt('f.intro')), h('div', {}, h('b', {}, mt('f.rule'))), rule, mlOff(),
     mlRow(sendBtn, body._limit, status), mlRow(last), mlRow(mlHint(mt('f.test_to')), testTo, testBtn),
     mlRow(filter, counts, h('a', { class: 'btn sm', href: `${MAIL_API}/followup.csv`, download: '' }, mt('f.csv')), h('button', { class: 'btn sm', onclick: () => mlFuLoad(body) }, mt('c.reload'))),
     body, mlFuTemplateEditor());
@@ -594,8 +589,8 @@ async function mlFuLoad(body) {
   body._counts.innerHTML = '';
   body._counts.append(h('span', { class: 'chip' }, mt('f.due', { n: d.total })), ' ', h('span', { class: 'chip' }, mt('f.near', { n: d.near_miss })));
   body.innerHTML = '';
-  if (!d.total) { body.append(h('div', { class: 'empty-state' }, mt('f.empty'))); return; }
-  if (!d.count) { body.append(h('div', { class: 'empty-state' }, mt('f.none_match'))); return; }
+  if (!d.total) { body.append(ui.empty(mt('f.empty'))); return; }
+  if (!d.count) { body.append(ui.empty(mt('f.none_match'))); return; }
   const rows = d.rows.map(r => {
     const hand = h('input', { type: 'checkbox', title: mt('f.col.hand') });
     hand.onchange = async () => {
@@ -604,10 +599,10 @@ async function mlFuLoad(body) {
       if (x) { toast(x.message); mlFuLoad(body); } else hand.checked = false;
     };
     const copy = h('button', { class: 'btn sm', onclick: async () => { try { await navigator.clipboard.writeText(r.email); toast(mt('f.copied')); } catch { /* no clipboard */ } } }, mt('f.copy'));
-    return h('tr', {}, mlTd(hand), mlTd(r.name || '—', h('div', { class: 'muted mono', style: 'font-size:var(--fs-xs)' }, `#${r.order_id}`)),
-      mlTd(r.email, ' ', copy), mlTd(r.kunden_nr || ''), mlTd(r.sale_date), mlTd(String(r.days_since)), mlTd((r.order_kinds || []).join(', ')));
+    return [hand, [r.name || '—', h('div', { class: 'muted mono mail-xs' }, `#${r.order_id}`)],
+      [r.email, ' ', copy], r.kunden_nr || '', r.sale_date, String(r.days_since), (r.order_kinds || []).join(', ')];
   });
-  body.append(mlTable([mt('f.col.hand'), mt('f.col.name'), mt('f.col.email'), mt('f.col.no'), mt('f.col.sale'), mt('f.col.days'), mt('f.col.kinds')], rows));
+  body.append(ui.table({ auto: true, cols: ['f.col.hand', 'f.col.name', 'f.col.email', 'f.col.no', 'f.col.sale', 'f.col.days', 'f.col.kinds'].map(k => ({ label: mt(k), num: k === 'f.col.days' })), rows }));
 }
 
 async function mlFuSendOrStop(btn, status, last, body) {
@@ -638,9 +633,9 @@ async function mlFuWatch(btn, status, last, body, quiet) {
 
 function mlFuTemplateEditor() {
   const box = h('div', {});
-  const sel = h('select', { class: 'inp', style: 'max-width:200px' });
+  const sel = h('select', { class: 'inp mail-sel' });
   const hint = mlHint(); const st = mlHint();
-  const text = h('textarea', { class: 'inp', spellcheck: 'false', style: 'width:100%;max-width:820px;height:340px;font:var(--fs-sm)/1.55 var(--font-mono)' });
+  const text = h('textarea', { class: 'inp mail-code mail-tpl', spellcheck: 'false' });
   const prev = h('div', {});
   const load = async name => {
     const r = await api(`${MAIL_API}/followup/templates?name=${encodeURIComponent(name || 'de')}`).catch(fail); if (!r) return;
@@ -654,8 +649,8 @@ function mlFuTemplateEditor() {
   } }, mt('f.tpl_save'));
   const pv = h('button', { class: 'btn', onclick: async () => {
     const r = await api(`${MAIL_API}/followup/preview?template=${encodeURIComponent(sel.value)}`).catch(fail); if (!r) return;
-    prev.innerHTML = ''; prev.append(h('div', { style: 'max-width:820px;border-top:1px solid var(--line);padding:8px 0' }, h('div', {}, h('b', {}, r.subject)),
-      h('pre', { style: 'white-space:pre-wrap;font:var(--fs-sm2)/1.55 var(--font-sans, inherit);margin:10px 0 0' }, r.text)));
+    prev.innerHTML = ''; prev.append(h('div', { class: 'mail-pv' }, h('div', {}, h('b', {}, r.subject)),
+      h('pre', { class: 'mail-text' }, r.text)));
   } }, mt('f.preview'));
   box.append(mlH(mt('f.tpl')), mlP(mt('f.tpl_hint')), mlRow(mlHint(mt('f.variant')), sel, hint), text, mlRow(save, pv, st), prev);
   load('de');
@@ -679,19 +674,20 @@ function mlNlStats(sc, d) {
     mlStat('▤', mt('n.k_campaigns'), d.history_count || 0),
     mlStat('🕒', mt('n.k_last'), last ? mlWhen(last.sent_at).slice(0, 10) : '—', last ? last.subject : '')));
   const list = h('div', {});
-  if (!subs.configured) list.append(h('div', { class: 'empty-state' }, mt('n.none')));
+  if (!subs.configured) list.append(ui.empty(mt('n.none')));
   else {
     list.append(mlRow(...Object.entries(subs.counts || {}).map(([k, v]) => h('span', { class: 'chip' }, `${k} `, h('b', {}, String(v))))),
       mlRow(h('b', {}, mt('n.list', { n: rl.count })), mlHint(mt('n.excl', { opted: ex.opted_out || 0, blocked: ex.blocked || 0, dup: ex.duplicate || 0, inv: ex.invalid || 0 }))));
-    if ((subs.samples || []).length) list.append(h('details', { style: 'margin:4px 0 10px' }, h('summary', { style: 'cursor:pointer' }, mt('n.samples')),
-      h('ul', { style: 'margin:6px 0' }, subs.samples.map(x => h('li', {}, x.name ? `${x.name} <${x.email}>` : x.email)))));
+    if ((subs.samples || []).length) list.append(h('details', { class: 'mail-det' }, h('summary', {}, mt('n.samples')),
+      h('ul', { class: 'mail-ul' }, subs.samples.map(x => h('li', {}, x.name ? `${x.name} <${x.email}>` : x.email)))));
   }
-  const camp = (d.recent || []).length ? mlTable([mt('n.h_when'), mt('n.h_subject'), mt('n.h_state'), mt('n.h_sent'), mt('n.h_failed'), mt('n.h_opens')],
-    d.recent.map(k => h('tr', {}, mlTd(mlWhen(k.sent_at)), mlTd(k.subject, k.note ? h('div', { class: 'mail-hint' }, k.note) : null),
-      mlTd(mlState(k)), mlTd(`${k.sent} / ${k.recipients}`), mlTd(String(k.failed + k.unknown)), mlTd(String(k.opens))))) : mlHint(mt('n.history', { n: 0 }));
-  const cs = mlSec(mt('n.open_rate'), h('p', {}, h('b', {}, mt('n.rate', { pct: d.open_rate_pct || 0, opened: d.opened_total || 0, sent: d.sent_total || 0 }))), camp);
-  cs.classList.add('wide');
-  sc.append(mlSec(`${mt('n.subs')}: ${subs.subscribed || 0}`, list), cs);
+  // campaigns: the kit table straight in its panel, the open rate as the panel's note
+  const cs = ui.panel(mt('n.open_rate'), mt('n.rate', { pct: d.open_rate_pct || 0, opened: d.opened_total || 0, sent: d.sent_total || 0 }),
+    (d.recent || []).length ? ui.table({ auto: true, cols: [{ label: mt('n.h_when') }, { label: mt('n.h_subject') }, { label: mt('n.h_state') }, { label: mt('n.h_sent'), num: true }, { label: mt('n.h_failed'), num: true }, { label: mt('n.h_opens'), num: true }],
+      rows: d.recent.map(k => [mlWhen(k.sent_at), [k.subject, k.note ? h('div', { class: 'mail-hint' }, k.note) : null],
+        mlState(k), `${k.sent} / ${k.recipients}`, String(k.failed + k.unknown), String(k.opens)]) }) : ui.empty(mt('n.history', { n: 0 })));
+  cs.classList.add('mail-sec', 'wide');
+  sc.append(h('div', { class: 'ui-stack mail-panels' }, mlSec(`${mt('n.subs')}: ${subs.subscribed || 0}`, list), cs));
 }
 
 /* The writer run (one per app, status file on the server): polled every 2 s while it runs — on every page, so the
@@ -787,7 +783,7 @@ function mlPicker(feat, initial, changed) {
 
 function mlNlWrite(sc, d) {
   const subs = d.subscribers || {}; const rl = d.recipients || { count: 0 };
-  const steps = h('div', { class: 'mail-steps' });
+  const steps = h('div', { class: 'ui-stack mail-steps' });
   sc.append(mlP(mt('n.intro')), steps);
   const pLine = mlHint();
   let W = d.working || null;   // the working copy: an `edit` draft row
@@ -796,13 +792,13 @@ function mlNlWrite(sc, d) {
 
   // subject + text (built first: the writer's draft lands here)
   const ids = d.identities || [];
-  const ident = h('select', { class: 'inp', style: 'max-width:180px' }, ids.map(k => h('option', { value: k }, k)));
-  const subject = h('input', { class: 'inp', placeholder: mt('n.subject'), style: 'width:100%;margin-bottom:6px', value: W?.subject || '' });
-  const text = h('textarea', { class: 'inp', spellcheck: 'true', style: 'width:100%;height:320px;font:var(--fs-sm2)/1.55 var(--font-sans, inherit)' });
+  const ident = h('select', { class: 'inp mail-sel' }, ids.map(k => h('option', { value: k }, k)));
+  const subject = h('input', { class: 'inp', placeholder: mt('n.subject'), value: W?.subject || '' });
+  const text = h('textarea', { class: 'inp mail-body', spellcheck: 'true' });
   const chars = mlHint();
   const upd = () => { chars.textContent = mt('n.chars', { n: text.value.length }); };
   text.value = W?.text || ''; upd();
-  const chipRow = h('div', { class: 'mail-row' }), subjLen = mlHint(), saveHint = mlHint();
+  const chipRow = h('div', { class: 'ui-inline mail-row' }), subjLen = mlHint(), saveHint = mlHint();
   const subjectHint = () => {
     const n = subject.value.trim().length;
     subjLen.textContent = n ? mt(n > 60 ? 'n.subject_long' : 'n.subject_len', { n }) : '';
@@ -834,7 +830,7 @@ function mlNlWrite(sc, d) {
   const brief = h('textarea', { class: 'inp mail-brief', placeholder: mt('n.brief_ph'), spellcheck: 'true', 'aria-label': mt('n.brief') });
   brief.value = localStorage.getItem('ui-mail-nl-brief') || '';
   brief.oninput = () => localStorage.setItem('ui-mail-nl-brief', brief.value);
-  const agentRow = h('div', { class: 'mail-row' }), applyRow = h('div', { class: 'mail-row' });
+  const agentRow = h('div', { class: 'ui-inline mail-row' }), applyRow = h('div', { class: 'ui-inline mail-row' });
   const prog = ui.progress({ label: mt('n.brief') });
   const start = async key => {
     if (!brief.value.trim()) { toast(mt('n.brief_empty'), 'warn'); brief.focus(); return; }
@@ -893,7 +889,7 @@ function mlNlWrite(sc, d) {
   };
 
   // Entwürfe: the draft history (the working copy is the `edit` row; a writer run adds a `writer` row)
-  const dList = h('div', { class: 'mail-drafts' }), dMore = h('button', { class: 'btn sm', hidden: true });
+  const dList = h('div', { class: 'ui-stack mail-tight' }), dMore = h('button', { class: 'btn sm', hidden: true });
   let dShown = 0;
   const tile = x => h('div', { class: `mail-draft${W && x.id === W.id ? ' working' : ''}${x.deleted_at ? ' trash' : ''}`, role: 'button', tabindex: '0', title: x.subject || x.text.slice(0, 80),
     onclick: async () => { if (!x.deleted_at) await applyDraft(x.id); },
@@ -934,19 +930,19 @@ function mlNlWrite(sc, d) {
   };
 
   // preview
-  const frame = h('div', { style: 'max-width:680px;border:1px solid var(--line);border-radius:var(--radius);padding:4px;background:#fff;color:#111' });
+  const frame = h('div', { class: 'mail-frame' });
   frame.hidden = true;
   const pv = h('button', { class: 'btn', onclick: async () => {
     await flush();
     const r = await api(`${MAIL_API}/newsletter/preview`, { body: draft() }).catch(fail); if (!r) return;
-    const f = h('iframe', { sandbox: '', style: 'width:100%;height:760px;border:0' }); f.srcdoc = r.html; frame.innerHTML = '';
-    frame.append(h('div', { style: 'padding:6px 10px;font-size:13px;border-bottom:1px solid #ddd' }, h('b', {}, r.subject), ` · ${r.from}`));
+    const f = h('iframe', { sandbox: '' }); f.srcdoc = r.html; frame.innerHTML = '';
+    frame.append(h('div', { class: 'mail-frame-h' }, h('b', {}, r.subject), ` · ${r.from}`));
     frame.append(f); frame.hidden = false;
   } }, mt('f.preview'));
 
   // test + send
   const off = !ML.cfg.send_enabled;
-  const testTo = h('input', { class: 'inp', type: 'email', placeholder: 'test@example.com', style: 'max-width:230px', value: ML.cfg.test_to || '' });
+  const testTo = h('input', { class: 'inp mail-to', type: 'email', placeholder: 'test@example.com', value: ML.cfg.test_to || '' });
   const test = h('button', { class: 'btn', disabled: off, onclick: async () => {
     const to = testTo.value.trim(); if (!mlValid(to)) { toast(mt('c.bad_to'), 'warn'); return; }
     if (!ready()) return;
@@ -955,7 +951,7 @@ function mlNlWrite(sc, d) {
     if (r.ok) toast(mt('n.test_ok', { to })); else toast(r.error || 'error', 'err');
   } }, mt('n.test'));
   const prog2 = ui.progress({ label: mt('n.send') });
-  const actRow = h('div', { class: 'mail-row' }), dailyHint = mlHint();
+  const actRow = h('div', { class: 'ui-inline mail-row' }), dailyHint = mlHint();
   const sendBtn = h('button', { class: 'btn primary', disabled: off || !rl.count }, mt('n.send_btn'));
   const resume = h('button', { class: 'btn', hidden: true });
   const paintSend = () => {
@@ -992,9 +988,9 @@ function mlNlWrite(sc, d) {
   };
 
   // opt-outs: the list repaints in place (the draft above stays as typed)
-  const unEmail = h('input', { class: 'inp', type: 'email', placeholder: 'name@example.com', style: 'max-width:260px' });
+  const unEmail = h('input', { class: 'inp mail-to', type: 'email', placeholder: 'name@example.com' });
   const unList = h('div', {});
-  const paintUnsubs = list => unList.replaceChildren((list || []).length ? h('ul', { style: 'margin:6px 0' }, list.map(u => h('li', {}, `${u.email} `, mlHint(String(u.created_at || '').slice(0, 10)), ' ',
+  const paintUnsubs = list => unList.replaceChildren((list || []).length ? h('ul', { class: 'mail-ul' }, list.map(u => h('li', {}, `${u.email} `, mlHint(String(u.created_at || '').slice(0, 10)), ' ',
     h('button', { class: 'btn sm', onclick: () => unsub(u.email, true) }, mt('n.unsub_rm'))))) : mlHint(mt('n.unsub_none')));
   const reloadUnsubs = async () => { const x = await api(`${MAIL_API}/newsletter`).catch(fail); if (x && unList.isConnected) paintUnsubs(x.unsubs); };
   const unsub = async (email, remove) => {
@@ -1017,7 +1013,7 @@ function mlNlWrite(sc, d) {
     mlSec(mt('n.editor'), subject, chipRow, mlRow(subjLen), text, mlRow(chars, saveHint), pLine),
     (s => { s.classList.add('wide'); return s; })(mlSec(mt('d.title'), mlP(mt('d.hint')), dList, dMore)),
     mlSec(mt('n.preview'), mlRow(pv), frame),
-    mlSec(mt('n.send'), off ? h('p', { style: 'color:var(--warn);margin:8px 0' }, mt('c.send_off', { env: ML.cfg.send_env })) : null,
+    mlSec(mt('n.send'), mlOff(),
       mlRow(ids.length > 1 ? ident : null, testTo, test), mlRow(sendBtn, mlHint(`→ ${rl.count}`)), prog2.el, actRow, mlRow(dailyHint)),
     mlSec(mt('n.unsub'), mlP(mt('n.unsub_hint')), subs.host ? mlP(mt('n.unsub_host')) : null,
       mlRow(unEmail, h('button', { class: 'btn', onclick: () => { if (mlValid(unEmail.value)) unsub(unEmail.value.trim(), false); else toast(mt('c.bad_to'), 'warn'); } }, mt('n.unsub_add'))), unList));
