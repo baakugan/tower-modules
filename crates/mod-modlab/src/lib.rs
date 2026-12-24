@@ -19,7 +19,7 @@ pub mod manifest;
 use std::path::Path;
 use std::sync::Arc;
 use tower_core::Migration;
-use tower_core::module::{Host, Module};
+use tower_core::module::{Host, Module, UiCss};
 
 pub use assets::dev_env;
 pub use kv::Kv;
@@ -313,6 +313,9 @@ impl Module for ModlabModule {
     }
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/modlab.js"))
+    }
+    fn ui_css(&self) -> Option<UiCss> {
+        Some(UiCss { prefix: "ml", css: include_str!("../ui/modlab.css") })
     }
 }
 
