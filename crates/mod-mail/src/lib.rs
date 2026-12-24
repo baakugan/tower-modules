@@ -34,7 +34,7 @@ pub use transport::{FakeTransport, OutAttachment, OutMail, ResendTransport, Send
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use tower_core::module::{McpTool, Module};
+use tower_core::module::{McpTool, Module, UiCss};
 use tower_core::{Db, Migration};
 
 /// Stable module id: URL `/api/m/mail`, `_migrations.module`, `zw.pages.mail`.
@@ -456,6 +456,9 @@ impl Module for MailModule {
     }
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/mail.js"))
+    }
+    fn ui_css(&self) -> Option<UiCss> {
+        Some(UiCss { prefix: "mail", css: include_str!("../ui/mail.css") })
     }
     fn crate_dir(&self) -> Option<&'static str> {
         Some("~/projects/tower-modules/crates/mod-mail")

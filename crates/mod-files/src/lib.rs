@@ -21,7 +21,8 @@
 //!   mode kept. No create, rename or delete (ADR 0039 §1–§4).
 //! - `GET /raw?r&p` — the bytes (images/PDF ≤ 5 MB; SVG and text as `text/plain`), `inline`, `nosniff`
 //! - `GET /search?r&q&mode=name|text` — filename filter (index) or full text (`rg --json`), ≤ 200 hits
-//! - `GET /style.css` — module CSS + the syntax-theme classes for light and dark
+//! - `GET /style.css` — the syntax-theme classes for light and dark, in `@layer modules` (the module's own
+//!   `ui/files.css` is served in `/modules.css`, ADR 0060)
 
 pub mod access;
 pub mod index;
@@ -36,7 +37,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tower_core::module::Module;
+use tower_core::module::{Module, UiCss};
 
 pub const ID: &str = "files";
 /// Text above this is not rendered.
@@ -585,8 +586,6 @@ pub fn search(f: &Files, key: &str, q: &str, mode: &str) -> Result<Value, NotFou
     Ok(json!({ "hits": hits, "truncated": truncated }))
 }
 
-pub const MODULE_CSS: &str = include_str!("../ui/files.css");
-
 // ── routes ──────────────────────────────────────────────────────────────────────────────────────
 
 #[cfg(feature = "web")]
@@ -702,8 +701,10 @@ mod web {
             _ => nf(),
         }
     }
+    /// The syntax-theme classes (generated from syntect), linked by files.js when a file view opens; inside
+    /// `@layer modules` like the module's own `files.css` (ADR 0060), so they never out-rank the kernel layers' order.
     async fn css_r() -> Response {
-        let body = format!("{}\n{}", MODULE_CSS, render::syntax_css());
+        let body = format!("@layer modules {{\n{}\n}}\n", render::syntax_css());
         let mut r = body.into_response();
         r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"));
         r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=300"));
@@ -733,6 +734,9 @@ impl Module for FilesModule {
     }
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/files.js"))
+    }
+    fn ui_css(&self) -> Option<UiCss> {
+        Some(UiCss { prefix: "fv", css: include_str!("../ui/files.css") })
     }
 }
 
