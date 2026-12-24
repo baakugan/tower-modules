@@ -477,6 +477,15 @@ impl Module for ReposModule {
 mod tests {
     use super::*;
 
+    /// ADR 0060 §7: the module's UI (`ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = ReposModule::new(inst("someapp", "MOD_REPOS_TEST_ROOT_NONE"));
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
+
     const TOML: &str = r#"
 # tower-core = { git = "file:///home/julian/projects/tower-core", tag = "v0.0.1" }
 tower-core = { git = "file:///home/julian/projects/tower-core", tag = "v0.8.6" }

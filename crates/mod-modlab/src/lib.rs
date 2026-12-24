@@ -351,6 +351,15 @@ mod tests {
         ModlabInstance { app: "test", env_prefix, lang, experiments: &EXPERIMENTS }
     }
 
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = ModlabModule::new(inst("TW", Lang::En));
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
+
     fn host(name: &str) -> (Arc<Host>, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("modlab-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);

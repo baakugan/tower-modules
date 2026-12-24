@@ -249,6 +249,15 @@ pub fn test_init() {
 mod instance_tests {
     use super::*;
 
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = LabModule::new(LabInstance { app: "test", env_prefix: "TEST", surface: LabSurface::Page, permission: None });
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
+
     /// The per-app env prefix may not rename a single live switch: the zwerk instance must keep
     /// resolving exactly today's variable names (ADR 0026 §5). (`ZWERK_GOLDEN_WRITE`, the golden
     /// harness's own flag, is unrelated and stays as-is.)
