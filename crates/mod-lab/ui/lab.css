@@ -94,7 +94,7 @@
 .lab-multigrid img { width: 180px; height: 180px; object-fit: contain; background: #fff; border-radius: var(--radius); }
 .lab-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm2); cursor: pointer; }
 .lab-go-busy { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-.lab-go-busy .ql-loader { color: currentColor; }
+.lab-go-busy .ui-loader { color: currentColor; }
 /* responsive: 3 columns → narrower sidebars → queue under the stage → one scrolling column */
 @media (max-width: 1400px) { .lab-body { grid-template-columns: 280px 1fr 390px; } }
 @media (max-width: 1150px) { .lab-body { grid-template-columns: 280px 1fr; grid-template-rows: minmax(0, 1fr) auto; }

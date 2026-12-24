@@ -172,7 +172,7 @@ const ML = { tab: null, sub: 'write', cfg: null, queue: null, sel: new Set(), q:
 
 /* Address: '#mail&tab=<tab>', the newsletter's Statistik sub page adds '&sub=stats' (Erstellen is its base). */
 const mlAddr = () => `#mail&tab=${ML.tab}${ML.tab === 'newsletter' && ML.sub === 'stats' ? '&sub=stats' : ''}`;
-zw.pages.mail = { title: mt('title'), icon: '✉️', show: showMail, gear: mlGear, addr: () => (ML.tab ? mlAddr() : '#mail'),
+ui.pages.mail = { title: mt('title'), icon: '✉️', show: showMail, gear: mlGear, addr: () => (ML.tab ? mlAddr() : '#mail'),
   // the newsletter's sub page after the header: ✉ Mail › Newsletter › Statistik
   crumbs: () => ML.tab === 'newsletter' ? [{ t: mt('tab.newsletter'), href: '#mail&tab=newsletter' }, { t: mt(ML.sub === 'stats' ? 'tab.nl_stats' : 'tab.nl_write'), cur: true }] : [] };
 
@@ -196,7 +196,7 @@ const mlWhen = s => String(s || '').replace('T', ' ').slice(0, 16);
 
 function mlStopPolls() { clearTimeout(ML.poll); ML.poll = null; clearInterval(ML.soPoll); ML.soPoll = null; clearTimeout(ML.nlPoll); ML.nlPoll = null; }
 
-/* The page-header gear (kernel hook: zw.pages.mail.gear, dispatched in app.js): the sending identities (From /
+/* The page-header gear (kernel hook: ui.pages.mail.gear, dispatched in app.js): the sending identities (From /
    Reply-To per identity key) and the attachment-gate lists of ADR 0035 §10 (own addresses, trusted sender
    domains), all stored as mail_setting rows; the compiled-in values stay the fallback. */
 async function mlGear() {
@@ -699,7 +699,7 @@ function mlNlStats(sc, d) {
 const mlAgent = k => (k && MAIL_T.en[`a.${k}`] ? mt(`a.${k}`) : k || '?');
 const mlSecs = s => (s == null ? '' : s < 120 ? mt('w.secs', { n: s }) : mt('w.mins', { n: Math.round(s / 60) }));
 /** Seconds the agent's last finished run took (this browser): paces the writer's progress bar; 120 s before one. */
-const mlExpect = k => +(JSON.parse(localStorage.getItem('zw-mail-nl-secs') || '{}')[k]) || 120;
+const mlExpect = k => +(JSON.parse(localStorage.getItem('ui-mail-nl-secs') || '{}')[k]) || 120;
 const mlNlHref = '#mail&tab=newsletter';
 async function mlWriterWatch() {
   clearTimeout(ML.wTimer); ML.wTimer = null;
@@ -710,8 +710,8 @@ async function mlWriterWatch() {
     if (!stale) {
       if (nw) { ML.wNew = null; ML.wMine = w.started_epoch ?? null; }
       const was = ML.wr?.state; ML.wr = w;
-      if (w.state === 'running') zw.busy('mail:writer', mt('w.busy', { agent: mlAgent(w.agent) }), { since: w.started_epoch ? new Date(w.started_epoch * 1000).toISOString() : undefined, open: () => openIn(mlNlHref, 'here') });
-      else { zw.idle('mail:writer'); ML.wStopping = false; if (was === 'running') mlWriterDone(w); }
+      if (w.state === 'running') ui.busy('mail:writer', mt('w.busy', { agent: mlAgent(w.agent) }), { since: w.started_epoch ? new Date(w.started_epoch * 1000).toISOString() : undefined, open: () => openIn(mlNlHref, 'here') });
+      else { ui.idle('mail:writer'); ML.wStopping = false; if (was === 'running') mlWriterDone(w); }
       ML.wPaint?.();
     }
   }
@@ -720,7 +720,7 @@ async function mlWriterWatch() {
 function mlWriterDone(w) {
   const agent = mlAgent(w.agent), open = () => openIn(mlNlHref, 'here');
   if (w.state === 'done') {
-    if (w.seconds > 0) localStorage.setItem('zw-mail-nl-secs', JSON.stringify({ ...JSON.parse(localStorage.getItem('zw-mail-nl-secs') || '{}'), [w.agent]: w.seconds }));
+    if (w.seconds > 0) localStorage.setItem('ui-mail-nl-secs', JSON.stringify({ ...JSON.parse(localStorage.getItem('ui-mail-nl-secs') || '{}'), [w.agent]: w.seconds }));
     toast(mt('w.notify_ok')); sysNotify(mt('w.notify_ok'), mt('w.done', { chars: w.chars || 0, agent, secs: mlSecs(w.seconds) }), open);
   }
   else if (w.state === 'error') { toast(mt('w.error', { agent, error: w.error || '?' }), 'err'); sysNotify(mt('w.notify_err'), w.error || '', open); }
@@ -738,19 +738,19 @@ async function mlSendWatch() {
   ML.sPaint?.();
   if (s.running) {
     const c = s.campaign || {};
-    zw.busy('mail:nl', mt('s.busy'), { done: c.sent ?? 0, total: c.recipients ?? 0, paused: c.state === 'waiting', open: () => openIn(mlNlHref, 'here') });
+    ui.busy('mail:nl', mt('s.busy'), { done: c.sent ?? 0, total: c.recipients ?? 0, paused: c.state === 'waiting', open: () => openIn(mlNlHref, 'here') });
     ML.sTimer = setTimeout(mlSendWatch, 2000); return;
   }
   if (s.campaign) {
     const c = s.campaign;
-    if (c.state === 'waiting') zw.busy('mail:nl', mt('s.busy_wait', { at: mlWhen(c.resume_at) }), { done: c.sent ?? 0, total: c.recipients ?? 0, paused: true, open: () => openIn(mlNlHref, 'here') });
-    else zw.idle('mail:nl');
+    if (c.state === 'waiting') ui.busy('mail:nl', mt('s.busy_wait', { at: mlWhen(c.resume_at) }), { done: c.sent ?? 0, total: c.recipients ?? 0, paused: true, open: () => openIn(mlNlHref, 'here') });
+    else ui.idle('mail:nl');
     if (was && was.state === 'running' && c.state !== 'running') {
       if (c.state === 'done') { toast(mt('s.notify_done')); sysNotify(mt('s.notify_done'), mt('s.done', { sent: c.sent, total: c.recipients }), () => openIn(mlNlHref, 'here')); }
       else if (c.state === 'waiting') sysNotify(mt('s.notify_wait', { at: mlWhen(c.resume_at) }), mt('s.hint_wait', { at: mlWhen(c.resume_at) }), () => openIn(mlNlHref, 'here'));
     }
     if (c.state === 'waiting') ML.sTimer = setTimeout(mlSendWatch, 30000);
-  } else zw.idle('mail:nl');
+  } else ui.idle('mail:nl');
 }
 
 /** The picker of featured items (the host's FeaturedSource, e.g. products): the kernel's select-list (search on top, a
@@ -767,7 +767,7 @@ function mlPicker(feat, initial, changed) {
     items = has(it.id) ? items.filter(x => x.id !== it.id) : [...items, it];
     paint(); changed();
   };
-  const list = zw.selectList({
+  const list = ui.selectList({
     placeholder: mt('n.p_search'), isOn: has, pick: p => toggle(p.item),
     search: async q => ((await api(`${MAIL_API}/newsletter/featured/search?q=${encodeURIComponent(q)}`)).items || [])
       .map(it => ({ id: it.id, code: it.code, title: it.title, sub: [...(it.lines || []), it.price].filter(Boolean).join(' · '), image: it.image, item: it })),
@@ -832,10 +832,10 @@ function mlNlWrite(sc, d) {
 
   // brief + writer: one button per agent; while it runs they give way to Stop (dev-guide: Start becomes Stop)
   const brief = h('textarea', { class: 'inp mail-brief', placeholder: mt('n.brief_ph'), spellcheck: 'true', 'aria-label': mt('n.brief') });
-  brief.value = localStorage.getItem('zw-mail-nl-brief') || '';
-  brief.oninput = () => localStorage.setItem('zw-mail-nl-brief', brief.value);
+  brief.value = localStorage.getItem('ui-mail-nl-brief') || '';
+  brief.oninput = () => localStorage.setItem('ui-mail-nl-brief', brief.value);
   const agentRow = h('div', { class: 'mail-row' }), applyRow = h('div', { class: 'mail-row' });
-  const prog = zw.progress({ label: mt('n.brief') });
+  const prog = ui.progress({ label: mt('n.brief') });
   const start = async key => {
     if (!brief.value.trim()) { toast(mt('n.brief_empty'), 'warn'); brief.focus(); return; }
     notifyAsk();
@@ -954,7 +954,7 @@ function mlNlWrite(sc, d) {
     const r = await api(`${MAIL_API}/newsletter/test`, { body: { ...draft(), to } }).catch(fail); if (!r) return;
     if (r.ok) toast(mt('n.test_ok', { to })); else toast(r.error || 'error', 'err');
   } }, mt('n.test'));
-  const prog2 = zw.progress({ label: mt('n.send') });
+  const prog2 = ui.progress({ label: mt('n.send') });
   const actRow = h('div', { class: 'mail-row' }), dailyHint = mlHint();
   const sendBtn = h('button', { class: 'btn primary', disabled: off || !rl.count }, mt('n.send_btn'));
   const resume = h('button', { class: 'btn', hidden: true });

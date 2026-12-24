@@ -90,7 +90,7 @@
       h('span', {}, mlT('orphan', x.slug, x.keys, x.updated_at.slice(0, 10))),
       h('button', { class: 'btn sm', type: 'button', onclick: () => mlDropOrphan(x) }, mlT('del'))));
     v.replaceChildren(h('div', { class: 'ml-wrap' },
-      l.experiments.length ? zw.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : h('p', { class: 'ml-empty' }, mlT('empty')),
+      l.experiments.length ? ui.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : h('p', { class: 'ml-empty' }, mlT('empty')),
       notes.length ? h('div', { class: 'ml-notes' }, notes) : null));
   }
 
@@ -173,7 +173,7 @@
     mlRoute();
   }
 
-  zw.pages.modlab = { title: 'Modlab', icon: '🧪', show: mlShow, addr: () => '#modlab' + (ML.shown ? `&x=${ML.shown}` : ''),
+  ui.pages.modlab = { title: 'Modlab', icon: '🧪', show: mlShow, addr: () => '#modlab' + (ML.shown ? `&x=${ML.shown}` : ''),
     keywords: 'modlab playground experiment prototype try idea spielwiese prototyp ausprobieren idee' };
 
   // the kernel's own listener only calls show() when another page was open; switching list ↔ experiment is ours

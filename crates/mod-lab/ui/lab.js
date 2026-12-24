@@ -26,7 +26,7 @@
   // Shortcut labels come from the central registry (ADR 0020 §7): every '⌘/Strg-…' hint below is
   // rendered from a display-only binding (no run → never dispatches; the keydown handlers in this
   // file stay the dispatchers), so a label can never drift from the combo it describes.
-  const KEYS = (window.zw || {}).keys;
+  const KEYS = (window.ui || {}).keys;
   if (KEYS) {
     KEYS.register({ id: 'lab.prev', combo: 'ArrowLeft' });
     KEYS.register({ id: 'lab.next', combo: 'ArrowRight' });
@@ -114,7 +114,7 @@
     clearInterval(st.timer);
     if (st.mo) st.mo.disconnect();
     document.removeEventListener('keydown', escKey);
-    if (st.onUndone) document.removeEventListener('zw:undone', st.onUndone);
+    if (st.onUndone) document.removeEventListener('ui:undone', st.onUndone);
     if (st.el && st.el.isConnected) st.el.remove();
   }
   const onLabPage = () => S.review && S.page === 'lab' && !S.start && !S.hist && !S.doc;
@@ -882,7 +882,7 @@
       if (!st.upload) { try { const row2 = await api('/api/rows/products/' + st.productId); st.images = row2.images || []; paintSources(); } catch (e) { /* best effort */ } }
       refresh();
     };
-    document.addEventListener('zw:undone', st.onUndone);
+    document.addEventListener('ui:undone', st.onUndone);
     // tick() skips while a poll is in flight; refresh() waits for it, then repaints for sure.
     async function refresh() {
       for (let i = 0; i < 20 && st.busy; i++) await new Promise(r => setTimeout(r, 100));
@@ -1018,9 +1018,9 @@
       .catch(e => { if (onLabPage() && curAddr === addr) $('#view').replaceChildren(h('div', { class: 'lab-stage-empty' }, 'AD-' + nr + ': ' + (e && e.message || e))); });
     else openLabUpload();
   }
-  zw.pages.lab = { title: 'Image Lab', icon: '🎨', show: showLabPage, addr: () => curAddr };
+  ui.pages.lab = { title: 'Image Lab', icon: '🎨', show: showLabPage, addr: () => curAddr };
   // surface "rows" reaches the page from its row actions only: not listed in the ⌘O switcher (ADR 0037)
-  api('/api/m/lab/surface').then(d => { if (d && d.surface === 'rows') zw.pages.lab.search = false; }).catch(() => {});
+  api('/api/m/lab/surface').then(d => { if (d && d.surface === 'rows') ui.pages.lab.search = false; }).catch(() => {});
   // another lab address while the page is open (typed / pasted / a row action) → show it; the kernel only
   // calls show() when the page itself changes
   addEventListener('hashchange', () => {
@@ -1040,7 +1040,7 @@
     }).catch(fail);
   }
 
-  zw.registerModule({
+  ui.registerModule({
     id: 'lab',
     actions: {
       // ctx.ids[0] is the product ROW id (not the AD number) — resolve the row, then open.

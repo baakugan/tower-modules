@@ -43,5 +43,5 @@ document.addEventListener('pointerover', e => {
 document.addEventListener('click', e => {
   const v = e.target.closest?.('#side .brand .ver'); if (!v || e.button !== 0) return;
   e.preventDefault(); e.stopPropagation();
-  zw.wiki?.open('repos');
+  ui.wiki?.open('repos');
 }, true);
