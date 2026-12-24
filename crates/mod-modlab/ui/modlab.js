@@ -90,7 +90,7 @@
       h('span', {}, mlT('orphan', x.slug, x.keys, x.updated_at.slice(0, 10))),
       h('button', { class: 'btn sm', type: 'button', onclick: () => mlDropOrphan(x) }, mlT('del'))));
     v.replaceChildren(h('div', { class: 'ml-wrap' },
-      l.experiments.length ? ui.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : h('p', { class: 'ml-empty' }, mlT('empty')),
+      l.experiments.length ? ui.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : ui.empty(mlT('empty')),
       notes.length ? h('div', { class: 'ml-notes' }, notes) : null));
   }
 

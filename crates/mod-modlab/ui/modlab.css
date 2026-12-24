@@ -9,4 +9,3 @@
 .ml-notes{margin-top:var(--s24);display:grid;font-size:.9rem}
 .ml-line{display:flex;align-items:center;gap:var(--s12);padding:var(--s6) 0;border-top:1px solid var(--line);color:var(--ink-2)}
 .ml-line.ml-err{color:var(--warn)}
-.ml-empty{color:var(--muted)}
