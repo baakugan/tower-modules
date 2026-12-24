@@ -722,7 +722,7 @@ impl Module for FilesModule {
         "Files"
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("crates/mod-files")
+        Some("../tower-modules/crates/mod-files")
     }
     fn pages(&self) -> &'static [&'static str] {
         &["files"]

@@ -6,13 +6,13 @@
    no <script> (CSP script-src 'self'). */
 (function () {
   'use strict';
-  zw.pages.files = { title: 'Files', icon: '📁', show: showFiles };
+  ui.pages.files = { title: 'Files', icon: '📁', show: showFiles };
 
   /* ⌘E (kernel binding edit.toggle, tower-web app.js): the open file's read view ↔ source editor. Toggling out
      saves unsaved text first — the ⌘Enter confirm chord and the record note's autosave contract, not a discard
      (Philip 2026-12-23); Esc and Cancel stay the explicit discard. False when Files is not the surface or the
      open file is not editable here, so the keypress stays unclaimed. */
-  zw.registerModule({
+  ui.registerModule({
     id: 'files',
     editToggle() {
       if (S.page !== 'files' || !S.review || !F.main?.isConnected) return false;
@@ -42,7 +42,7 @@
   };
   const EDITABLE = new Set(['markdown', 'code', 'text', 'csv']);   // /source answers for exactly these /file kinds
   const SORTS = [['newest', 'Newest first'], ['name', 'Name A–Z'], ['modified', 'Modified'], ['size', 'Size']];
-  const SORT_KEY = 'zw-files-sort';
+  const SORT_KEY = 'ui-files-sort';
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
   const q = (o) => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v ?? '')}`).join('&');
   const enc = s => encodeURIComponent(s).replace(/%2F/g, '/');
@@ -245,7 +245,7 @@
         title: `${e.path}${e.size != null ? ' · ' + fmtSize(e.size) : ''}${e.ignored ? ' · gitignored' : ''}${e.link ? ' · symlink' : ''}${e.dir ? ' · double-click to open folder' : ''}`,
         onclick: ev => { ev.preventDefault(); F.sel = e.path; e.dir ? toggle(e.path) : (location.hash = addr(F.root, e.path)); },
         ondblclick: e.dir ? ev => { ev.preventDefault(); location.hash = addr(F.root, e.path); } : null,
-      }, h('span', { class: 'tw' }, e.dir ? (isOpen ? '▾' : '▸') : ''),
+      }, h('span', { class: 'fv-twisty' }, e.dir ? (isOpen ? '▾' : '▸') : ''),
         h('span', { class: 'fvi' }, entryBadge(e)),
         h('span', { class: 'nm' }, e.name)));
     }
@@ -801,7 +801,7 @@
       && qMove > qKey && qEl?.isConnected && !window.matchMedia(MOBILE).matches) {
       let p = null;
       try { p = JSON.parse(qEl.dataset.q); } catch { p = null; }
-      if (p) { ev.preventDefault(); ev.stopImmediatePropagation(); qMove = 0; zw.q.grab(p); return; }
+      if (p) { ev.preventDefault(); ev.stopImmediatePropagation(); qMove = 0; ui.q.grab(p); return; }
     }
     qKey = performance.now();   // a plain keystroke into the field: a parked pointer is no intent to grab
   }, true);

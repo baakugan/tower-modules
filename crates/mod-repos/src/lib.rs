@@ -458,7 +458,7 @@ impl Module for ReposModule {
         "Repositories"
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-repos")
+        Some("../tower-modules/crates/mod-repos")
     }
     // no entities, no migrations, no MCP tools: git and the manifests are the source, read live.
     #[cfg(feature = "web")]

@@ -413,7 +413,7 @@ impl Module for DossierModule {
         Some(include_str!("../ui/dossier.js"))
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-dossier")
+        Some("../tower-modules/crates/mod-dossier")
     }
 }
 

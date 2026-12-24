@@ -17,7 +17,7 @@
 .fv-row:hover { background: var(--well); }
 .fv-row.sel { background: var(--selected); }
 .fv-row.ign { opacity: .5; }
-.fv-row .tw { width: 12px; flex: none; color: var(--muted); font-size: 10px; text-align: center; }
+.fv-row .fv-twisty { width: 12px; flex: none; color: var(--muted); font-size: 10px; text-align: center; }
 .fv-row .nm { overflow: hidden; text-overflow: ellipsis; }
 .fvi { flex: none; display: inline-block; min-width: 27px; padding: 1px 3px; box-sizing: border-box; text-align: center; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.35; letter-spacing: .02em; color: var(--muted); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); text-transform: uppercase; }
 .fv-row.sel .fvi { color: var(--ink-2); border-color: var(--line-strong); }

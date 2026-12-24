@@ -88,7 +88,7 @@
   function openDoor(id, to) {
     setTimeout(() => {
       if (S.detail?.entity !== 'dossier' || S.detail.id !== id) return;
-      const list = baseHash(), pushed = !!history.state?.zwd;
+      const list = baseHash(), pushed = !!history.state?.uiDetail;
       const go = () => {
         if (/(^#|&)row=/.test(location.hash)) history.replaceState(null, '', list);
         const q = new URLSearchParams(to.slice(1)), ek = q.get('e');
@@ -100,7 +100,7 @@
       history.back();
     }, 0);
   }
-  zw.registerModule({
+  ui.registerModule({
     id: 'dossier',
     detailTop: (ek, d, id) => {
       if (ek !== 'dossier') return null;

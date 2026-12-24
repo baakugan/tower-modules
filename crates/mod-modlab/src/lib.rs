@@ -24,7 +24,7 @@ use tower_core::module::{Host, Module, UiCss};
 pub use assets::dev_env;
 pub use kv::Kv;
 
-/// Stable module id: URL segment `/api/m/modlab`, `_migrations.module`, `zw.pages.modlab`.
+/// Stable module id: URL segment `/api/m/modlab`, `_migrations.module`, `ui.pages.modlab`.
 pub const ID: &str = "modlab";
 
 const MIGRATIONS: &[Migration] = &[Migration { name: "001_init", sql: include_str!("../migrations/001_init.sql") }];
@@ -301,7 +301,7 @@ impl Module for ModlabModule {
         &[ID]
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-modlab")
+        Some("../tower-modules/crates/mod-modlab")
     }
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS

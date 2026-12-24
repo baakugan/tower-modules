@@ -96,7 +96,7 @@ Paths are relative to the app's experiments crate.
 1. An experiment touches only its folder, plus at most one `src/backends.rs` line and `Cargo.toml` dependency lines
    tagged `# experiment <slug>`. Its third-party deps go into the experiments crate's `Cargo.toml` directly, not
    `[workspace.dependencies]`, so dropping it stays local.
-2. No migrations, entities, MCP tools, row actions, job kinds, write hooks, `zw.pages` entries, `zwHook`
+2. No migrations, entities, MCP tools, row actions, job kinds, write hooks, `ui.pages` entries, `uiHook`
    registrations or edits to `#side`. Persistence = `modlab_kv` only (`ctx.kv`).
 3. Reading app data: kernel REST (`api('/api/rows/…')`) or `host.db` read-only. Writing real rows: kernel REST
    from the browser (user actor, undo works) or `tower_core::write` with actor `modlab:<slug>`, one batch per
