@@ -178,46 +178,7 @@ zw.pages.mail = { title: mt('title'), icon: '✉️', show: showMail, gear: mlGe
 
 /* ── shared bits ──────────────────────────────────────────────────────────────────────────────── */
 /* The page's look is the Start page's (app.css): .scroll box, .wk-sg section headings, .start grid of .scard cards.
-   Only what the kernel has no class for lives here (one injected <style>; style-src 'unsafe-inline' allows it). */
-const MAIL_CSS = `
-.mail-p{max-width:820px;margin:4px 0 12px;color:var(--muted)}
-.mail-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
-.mail-hint{color:var(--muted);font-size:var(--fs-sm)}
-.mail-tbl{border-collapse:collapse;width:100%;font-size:var(--fs-sm)}
-.mail-tbl th{padding:4px 8px;text-align:left;border-bottom:1px solid var(--line-strong);font-weight:600;white-space:nowrap}
-.mail-tbl td{padding:4px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-.mail-sec{margin:22px 0 0;max-width:820px}
-.mail-sec.wide{max-width:none}
-.mail-sec>.wk-sg{margin:0 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
-.mail-steps{counter-reset:mail-step}
-.mail-steps>.mail-sec>.wk-sg::before{counter-increment:mail-step;content:counter(mail-step) " · "}
-.mail-cards.start{padding:0;margin:8px 0 4px}
-.mail-cards .scard{cursor:default}
-.mail-cards .scard:hover{border-color:var(--line);background:var(--surface)}
-.mail-cards .scard .n{font-size:var(--fs-xl);font-weight:600}
-.mail-feat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0}
-.mail-feat[hidden]{display:none}
-.mail-feat .scard{align-items:flex-start;cursor:default}
-.mail-feat .scard:hover{border-color:var(--line);background:var(--surface)}
-.mail-feat img,.mail-feat .mail-noimg{width:96px;height:96px;object-fit:cover;flex:none;border:1px solid var(--line);border-radius:var(--radius);background:var(--well)}
-.mail-feat .nm{white-space:normal;font-weight:600}
-.mail-pickwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;align-items:start;max-width:1100px}
-.mail-pickwrap>.zw-select{height:440px;border-right:1px solid var(--line);padding-right:12px}
-.mail-brief{width:100%;height:110px}
-.mail-sec .zw-prog{margin:4px 0 8px}
-#tabs .tab.mail-sub .nm::before{content:"› ";color:var(--muted)}
-.mail-draft{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);font-size:var(--fs-sm);cursor:pointer}
-.mail-draft:hover{border-color:var(--accent)}
-.mail-draft.working{border-color:var(--accent);background:var(--well)}
-.mail-draft.trash{opacity:.6}
-.mail-draft .grow{min-width:0}
-.mail-draft .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:760px){.mail-pickwrap{grid-template-columns:minmax(0,1fr)}.mail-pickwrap>.zw-select{border-right:0;padding-right:0;height:320px}.mail-feat{grid-template-columns:minmax(0,1fr)}}
-`;
-function mlCss() {
-  if (document.getElementById('mail-css')) return;
-  const st = h('style', { id: 'mail-css' }); st.textContent = MAIL_CSS; document.head.append(st);
-}
+   Only what the kernel has no class for lives in ui/mail.css (Module::ui_css, served in /modules.css). */
 const mlTd = (...k) => h('td', {}, ...k);
 const mlTable = (heads, rows) => h('table', { class: 'mail-tbl' }, h('thead', {}, h('tr', {}, heads.map(k => h('th', {}, k)))), h('tbody', {}, rows));
 const mlRow = (...k) => h('div', { class: 'mail-row' }, ...k);
@@ -284,7 +245,6 @@ async function showMail() {
   S.review = true; S.page = 'mail'; S.start = false; S.hist = false; S.doc = null; renderSide();
   pageHash('#mail');
   pageTitle('mail'); $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = false; $('#gear').removeAttribute('data-t'); $('#gear').title = mt('gear');
-  mlCss();
   const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
   ML.loading = true;
   ML.cfg = await api(`${MAIL_API}/config`).catch(fail);

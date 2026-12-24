@@ -1,4 +1,4 @@
-/* mod-files page (ADR 0024) — served at /api/m/files/style.css together with the syntax-theme classes. */
+/* mod-files page (ADR 0024) — served in /modules.css (Module::ui_css); the syntax-theme classes come from /api/m/files/style.css. */
 .fv { display: flex; height: calc(100vh - 120px); min-height: 360px; gap: 0; border-top: 1px solid var(--line); }
 .fv-tree { width: 300px; min-width: 220px; max-width: 45%; resize: horizontal; overflow: auto; border-right: 1px solid var(--line); padding: 6px 0; display: flex; flex-direction: column; }
 .fv-tools { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; border-bottom: 1px solid var(--line); }
