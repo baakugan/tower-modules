@@ -45,21 +45,6 @@
     return typeof s === 'function' ? s(...args) : s;
   }
 
-  const CSS = `
-/* #view is overflow:hidden (the kernel's pages bring their own scroll box, like .scroll): the list and every
-   mounted experiment fill it and scroll themselves */
-.ml-wrap,[data-modlab]{position:absolute;inset:0;overflow:auto}
-.ml-wrap{padding:16px}
-.ml-ico{width:18px;height:18px;background:currentColor;mask:center / contain no-repeat;pointer-events:none;flex:none}
-.ml-img{width:18px;height:18px;object-fit:contain;pointer-events:none;flex:none}
-.ml-mono{font-size:.8rem;font-weight:600;letter-spacing:.04em;pointer-events:none}
-.ml-notes{margin-top:24px;display:grid;font-size:.9rem}
-.ml-line{display:flex;align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line);color:var(--ink-2)}
-.ml-line.ml-err{color:var(--warn)}
-.ml-empty{color:var(--muted)}
-`;
-  if (!document.getElementById('ml-style')) { const st = document.createElement('style'); st.id = 'ml-style'; st.textContent = CSS; document.head.append(st); }
-
   const asset = (slug, p) => `${BASE}/assets/${slug}/${p}`;
   /** Two letters of the title: the first letters of its first two words, else its first two characters. */
   const mlMono = t => { const w = String(t).trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? [...w[0]][0] + [...w[1]][0] : [...(w[0] || '?')].slice(0, 2).join('')).toUpperCase(); };
@@ -146,9 +131,9 @@
       // clean slate: only /app.css (theme tokens, .btn) inside; kernel tooltips and delegated handlers do not reach in
       const sr = root.attachShadow({ mode: 'open' });
       inner = h('div', { class: 'ml-shadow' });
-      sr.append(h('link', { rel: 'stylesheet', href: '/app.css' }), h('style', {}, css), inner);
+      sr.append(h('link', { rel: 'stylesheet', href: '/app.css' }), h('style', {}, `@layer modules {\n${css}\n}`), inner);
     } else if (css) {
-      style = h('style', { 'data-modlab-style': slug }, `@scope ([data-modlab="${slug}"]) {\n${css}\n}`);
+      style = h('style', { 'data-modlab-style': slug }, `@layer modules { @scope ([data-modlab="${slug}"]) {\n${css}\n} }`);
       document.head.append(style);
     }
     inner.innerHTML = html;   // the experiment's own reviewed markup; scripts in it never run (CSP + innerHTML)

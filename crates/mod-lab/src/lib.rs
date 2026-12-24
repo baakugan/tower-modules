@@ -23,7 +23,7 @@ pub mod tools;
 #[cfg(feature = "web")]
 pub mod worker;
 
-use tower_core::module::{ActionKind, ActionScope, McpTool, Module, RowAction};
+use tower_core::module::{ActionKind, ActionScope, McpTool, Module, RowAction, UiCss};
 use tower_core::Migration;
 
 /// Stable module id: URL segment `/api/m/lab`, `_migrations.module`, `zw.registerModule({id})`.
@@ -231,6 +231,9 @@ impl Module for LabModule {
     }
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/lab.js"))
+    }
+    fn ui_css(&self) -> Option<UiCss> {
+        Some(UiCss { prefix: "lab", css: include_str!("../ui/lab.css") })
     }
 }
 

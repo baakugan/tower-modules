@@ -74,6 +74,7 @@
     body: JSON.stringify(body),
   }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) })).catch(() => ({ status: 0, body: {} }));
 
+  /** The syntax-theme classes (generated server-side, `@layer modules`); the page's own rules are in /modules.css. */
   function css() {
     if (!document.getElementById('fv-style')) document.head.append(h('link', { id: 'fv-style', rel: 'stylesheet', href: '/api/m/files/style.css' }));
   }
