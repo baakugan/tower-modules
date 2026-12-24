@@ -22,7 +22,7 @@ pub mod tools;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
-use tower_core::module::{McpTool, Module, WriteHook};
+use tower_core::module::{McpTool, Module, UiCss, WriteHook};
 use tower_core::schema::{Entity, Kind, Target, col, formula, ic, rel_fk, rel_ro};
 use tower_core::{Migration, now};
 
@@ -411,6 +411,9 @@ impl Module for DossierModule {
     }
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/dossier.js"))
+    }
+    fn ui_css(&self) -> Option<UiCss> {
+        Some(UiCss { prefix: "dossier", css: include_str!("../ui/dossier.css") })
     }
     fn crate_dir(&self) -> Option<&'static str> {
         Some("../tower-modules/crates/mod-dossier")
