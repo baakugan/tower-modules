@@ -458,7 +458,7 @@ impl Module for ReposModule {
         "Repositories"
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-repos")
+        Some("../tower-modules/crates/mod-repos")
     }
     // no entities, no migrations, no MCP tools: git and the manifests are the source, read live.
     #[cfg(feature = "web")]
@@ -476,6 +476,15 @@ impl Module for ReposModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0060 §7: the module's UI (`ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = ReposModule::new(inst("someapp", "MOD_REPOS_TEST_ROOT_NONE"));
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
 
     const TOML: &str = r#"
 # tower-core = { git = "file:///home/julian/projects/tower-core", tag = "v0.0.1" }

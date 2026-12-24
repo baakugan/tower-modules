@@ -56,11 +56,10 @@
     const meta = [f.current ? (f.valid_from ? dt('since', { d: f.valid_from }) : '') : dt('until', { a: f.valid_from || '…', b: f.valid_to }),
       f.source || '', f.verified ? dt('verified', { d: f.verified }) : dt('unverified'), f.document ? `📎 ${dt('doc')} #${f.document}` : ''].filter(Boolean).join(' · ');
     const copy = h('button', { class: 'pcopy', type: 'button', title: dt('copy'), onclick: ev => { ev.stopPropagation(); navigator.clipboard?.writeText(f.value); toast(dt('copied'), '', null, false); } }, '⧉');
-    return h('div', { class: `pk-row dossier-fact${f.current ? '' : ' ended'}`, 'data-href': addrOf('dossier_fact', f.id), 'data-title': f.key,
-      style: `display:grid;grid-template-columns:minmax(9em,14em) 1fr;gap:.2em 1em;padding:.25em 0;cursor:pointer;${f.current ? '' : 'opacity:.55;'}`,
+    return h('div', { class: `dossier-row${f.current ? '' : ' ended'}`, 'data-href': addrOf('dossier_fact', f.id), 'data-title': f.key,
       onclick: ev => { if (!ev.target.closest('button')) openDetail('dossier_fact', f.id, false, f.key, { chain: true }); } },
       h('span', { class: 'muted', title: f.key }, f.label),
-      h('span', {}, h('span', { style: 'white-space:pre-wrap' + (f.current ? '' : ';text-decoration:line-through') }, f.value), ' ', copy, h('div', { class: 'muted small' }, meta)));
+      h('span', {}, h('span', { class: 'dossier-val' }, f.value), ' ', copy, h('div', { class: 'muted small' }, meta)));
   }
   async function fill(box, id) {
     const hist = showHist.has(id);
@@ -71,11 +70,10 @@
     for (const s of p.sections) kids.push(h('div', { class: 'section-h' }, s.label), ...s.facts.map(factLine));
     kids.push(h('div', { class: 'section-h' }, dt('recent')));
     if (!(p.events || []).length) kids.push(h('div', { class: 'muted' }, dt('no_events')));
-    for (const e of p.events || []) kids.push(h('div', { class: 'pk-row dossier-event', 'data-href': addrOf('dossier_event', e.id), 'data-title': e.title,
-      style: 'display:grid;grid-template-columns:minmax(9em,14em) 1fr;gap:.2em 1em;padding:.25em 0;cursor:pointer',
+    for (const e of p.events || []) kids.push(h('div', { class: 'dossier-row', 'data-href': addrOf('dossier_event', e.id), 'data-title': e.title,
       onclick: () => openDetail('dossier_event', e.id, false, e.title, { chain: true }) },
       h('span', { class: 'muted' }, [e.at, e.type].filter(Boolean).join(' · ')), h('span', {}, e.title)));
-    if (p.ended || hist) kids.push(h('div', { style: 'margin-top:.4em' }, h('button', { class: 'btn sm', onclick: () => { hist ? showHist.delete(id) : showHist.add(id); fill(box, id); } },
+    if (p.ended || hist) kids.push(h('div', { class: 'dossier-more' }, h('button', { class: 'btn sm', onclick: () => { hist ? showHist.delete(id) : showHist.add(id); fill(box, id); } },
       hist ? dt('hide_history') : `${dt('history')} · ${dt('ended', { n: p.ended })}`)));
     box.replaceChildren(...kids);
   }
@@ -88,7 +86,7 @@
   function openDoor(id, to) {
     setTimeout(() => {
       if (S.detail?.entity !== 'dossier' || S.detail.id !== id) return;
-      const list = baseHash(), pushed = !!history.state?.zwd;
+      const list = baseHash(), pushed = !!history.state?.uiDetail;
       const go = () => {
         if (/(^#|&)row=/.test(location.hash)) history.replaceState(null, '', list);
         const q = new URLSearchParams(to.slice(1)), ek = q.get('e');
@@ -100,13 +98,13 @@
       history.back();
     }, 0);
   }
-  zw.registerModule({
+  ui.registerModule({
     id: 'dossier',
     detailTop: (ek, d, id) => {
       if (ek !== 'dossier') return null;
       const to = (d.values?.opens || '').trim();
       if (to.startsWith('#') && !detailWin()) { openDoor(id, to); return null; }
-      const box = h('div', { class: 'dossier-page', 'data-dossier-page': String(id), style: 'margin:.5em 0 1em' });
+      const box = h('div', { class: 'dossier-page', 'data-dossier-page': String(id) });
       fill(box, id);
       return box;
     },

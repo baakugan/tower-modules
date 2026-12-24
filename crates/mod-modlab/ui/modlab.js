@@ -1,6 +1,6 @@
 /* Modlab (shared crate mod-modlab, ADR 0042/0044) — `#modlab`: the playground. The overview is a numbered list of
    every experiment (active and parked alike) under the heading „Current Experiments", in the kernel's list pattern
-   (.wk-row / .wk-sg / ol.wk-guides, as the wiki's guides list); status, dates and plan live in the kernel tooltip.
+   (.ui-list / .ui-head / ol.ui-ol, as the wiki's guides list); status, dates and plan live in the kernel tooltip.
    `#modlab&x=<slug>` mounts one experiment: its index.html, its style.css (scoped), its main.js (ES module, dynamic
    import — only now, never in /modules.js). Leaving runs the experiment's cleanups and removes its root and style.
    Served inside /modules.js after app.js, so it uses the kernel globals: h, $, api, toast, fail, ask, S, renderSide,
@@ -55,20 +55,20 @@
   }
 
   /* ── the overview list ─────────────────────────────────────────────────────────────────────────────── */
-  /** One experiment as a list row: the kernel's list pattern (ol.wk-guides > li > button.wk-slot, as the wiki's
+  /** One experiment as a list row: the kernel's list pattern (ol.ui-ol > li > button.ui-slot, as the wiki's
    *  guides list); icon + title, the spec in the kernel tooltip. */
   function mlItem(e) {
     const href = `#modlab&x=${e.slug}`;
     // an SVG icon is painted in the text colour through a mask (dark and light theme alike); a PNG keeps its colours
     const icon = !e.icon ? h('span', { class: 'ml-mono', 'aria-hidden': 'true' }, mlMono(e.title))
-      : e.icon.endsWith('.svg') ? h('span', { class: 'ml-ico', style: `mask-image:url("${asset(e.slug, e.icon)}")` })
+      : e.icon.endsWith('.svg') ? h('span', { class: 'ml-ico', vars: { '--ml-icon': `url("${asset(e.slug, e.icon)}")` } })
       : h('img', { class: 'ml-img', src: asset(e.slug, e.icon), alt: '' });
     const rows = [[mlT('status'), mlT(e.status) ?? e.status], [mlT('created'), e.created], [mlT('backend'), mlT(e.has_backend ? 'yes' : 'no')]];
     if (e.plan) rows.push([mlT('plan'), e.plan]);
     // kernel tooltip (ADR 0020): the spec on the element AND a data-tip anchor attribute
-    return h('li', {}, h('button', { class: 'wk-slot', type: 'button', 'data-href': href, 'data-title': e.title, 'aria-label': e.title, 'data-slug': e.slug, 'data-tip': '',
+    return h('li', {}, h('button', { class: 'ui-slot', type: 'button', 'data-href': href, 'data-title': e.title, 'aria-label': e.title, 'data-slug': e.slug, 'data-tip': '',
       tip: { kind: 'object', head: e.title, body: e.summary, sections: [{ head: mlT('experiment'), rows }] },
-      onclick: () => { if (location.hash !== href) history.pushState(null, '', href); mlRoute(); } }, icon, h('span', { class: 'wk-nm' }, e.title)));
+      onclick: () => { if (location.hash !== href) history.pushState(null, '', href); mlRoute(); } }, icon, h('span', { class: 'ui-nm' }, e.title)));
   }
   async function mlDropOrphan(o) {
     if (!await ask(mlT('dropAsk', o.slug, o.keys), mlT('del'))) return;
@@ -90,7 +90,7 @@
       h('span', {}, mlT('orphan', x.slug, x.keys, x.updated_at.slice(0, 10))),
       h('button', { class: 'btn sm', type: 'button', onclick: () => mlDropOrphan(x) }, mlT('del'))));
     v.replaceChildren(h('div', { class: 'ml-wrap' },
-      l.experiments.length ? zw.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : h('p', { class: 'ml-empty' }, mlT('empty')),
+      l.experiments.length ? ui.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : ui.empty(mlT('empty')),
       notes.length ? h('div', { class: 'ml-notes' }, notes) : null));
   }
 
@@ -125,7 +125,7 @@
     try { [html, css] = await Promise.all([e.html ? mlText(slug, 'index.html') : '', e.css ? mlText(slug, 'style.css') : '']); }
     catch (err) { fail(err); return; }
     if (seq !== ML.seq || !onPage()) return;
-    const root = h('div', { 'data-modlab': slug });
+    const root = h('div', { class: 'ml-x', 'data-modlab': slug });
     let inner = root, style = null;
     if (e.isolate === 'shadow') {
       // clean slate: only /app.css (theme tokens, .btn) inside; kernel tooltips and delegated handlers do not reach in
@@ -173,7 +173,7 @@
     mlRoute();
   }
 
-  zw.pages.modlab = { title: 'Modlab', icon: '🧪', show: mlShow, addr: () => '#modlab' + (ML.shown ? `&x=${ML.shown}` : ''),
+  ui.pages.modlab = { title: 'Modlab', icon: '🧪', show: mlShow, addr: () => '#modlab' + (ML.shown ? `&x=${ML.shown}` : ''),
     keywords: 'modlab playground experiment prototype try idea spielwiese prototyp ausprobieren idee' };
 
   // the kernel's own listener only calls show() when another page was open; switching list ↔ experiment is ours

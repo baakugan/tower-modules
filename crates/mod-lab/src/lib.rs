@@ -26,7 +26,7 @@ pub mod worker;
 use tower_core::module::{ActionKind, ActionScope, McpTool, Module, RowAction, UiCss};
 use tower_core::Migration;
 
-/// Stable module id: URL segment `/api/m/lab`, `_migrations.module`, `zw.registerModule({id})`.
+/// Stable module id: URL segment `/api/m/lab`, `_migrations.module`, `ui.registerModule({id})`.
 pub const ID: &str = "lab";
 /// Audit-log actor of writes this module makes on its own (the MCP tools write as the session actor).
 pub const ACTOR: &str = "lab";
@@ -106,11 +106,11 @@ impl LabEnv {
 
 /// The module page an instance serves wherever its [`LabSurface`] has a page — alone (`Page`) or
 /// beside the row actions (`RowsAndPage`) (ADR 0026 §5, ADR 0037).
-/// The shell renders it from the module's `ui_js` (`zw.pages.<id>` in the app's nav); this is the
+/// The shell renders it from the module's `ui_js` (`ui.pages.<id>` in the app's nav); this is the
 /// crate-side description of that page, so the routes, the UI and the tests read one surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LabPage {
-    /// Page id and hash: `#lab` (also the module id, `zw.pages.lab`).
+    /// Page id and hash: `#lab` (also the module id, `ui.pages.lab`).
     pub id: &'static str,
     /// Icon shown before the page title in the shell's nav.
     pub icon: &'static str,
@@ -211,7 +211,7 @@ impl Module for LabModule {
         &[ID]
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-lab")
+        Some("../tower-modules/crates/mod-lab")
     }
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS
@@ -248,6 +248,15 @@ pub fn test_init() {
 #[cfg(test)]
 mod instance_tests {
     use super::*;
+
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = LabModule::new(LabInstance { app: "test", env_prefix: "TEST", surface: LabSurface::Page, permission: None });
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
 
     /// The per-app env prefix may not rename a single live switch: the zwerk instance must keep
     /// resolving exactly today's variable names (ADR 0026 §5). (`ZWERK_GOLDEN_WRITE`, the golden

@@ -6,13 +6,13 @@
    no <script> (CSP script-src 'self'). */
 (function () {
   'use strict';
-  zw.pages.files = { title: 'Files', icon: '📁', show: showFiles };
+  ui.pages.files = { title: 'Files', icon: '📁', show: showFiles };
 
   /* ⌘E (kernel binding edit.toggle, tower-web app.js): the open file's read view ↔ source editor. Toggling out
      saves unsaved text first — the ⌘Enter confirm chord and the record note's autosave contract, not a discard
      (Philip 2026-12-23); Esc and Cancel stay the explicit discard. False when Files is not the surface or the
      open file is not editable here, so the keypress stays unclaimed. */
-  zw.registerModule({
+  ui.registerModule({
     id: 'files',
     editToggle() {
       if (S.page !== 'files' || !S.review || !F.main?.isConnected) return false;
@@ -42,7 +42,7 @@
   };
   const EDITABLE = new Set(['markdown', 'code', 'text', 'csv']);   // /source answers for exactly these /file kinds
   const SORTS = [['newest', 'Newest first'], ['name', 'Name A–Z'], ['modified', 'Modified'], ['size', 'Size']];
-  const SORT_KEY = 'zw-files-sort';
+  const SORT_KEY = 'ui-files-sort';
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
   const q = (o) => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v ?? '')}`).join('&');
   const enc = s => encodeURIComponent(s).replace(/%2F/g, '/');
@@ -234,19 +234,19 @@
     const rs = rows();
     if (!rs.length) frag.append(h('div', { class: 'fv-empty' }, 'Empty folder'));
     for (const { e, depth, more } of rs) {
-      if (more) { frag.append(h('div', { class: 'fv-more', style: `padding-left:${12 + depth * 14}px` }, `… ${more} more`)); continue; }
+      if (more) { frag.append(h('div', { class: 'fv-more', vars: { '--fv-depth': depth } }, `… ${more} more`)); continue; }
       const isOpen = e.dir && F.open.has(e.path);
       frag.append(h('div', {
         class: `fv-row${e.path === F.sel ? ' sel' : ''}${e.ignored ? ' ign' : ''}`,
         'data-p': e.path, 'data-q': qPath(e.path, 0, e),
         role: 'treeitem', 'aria-level': depth + 1, 'aria-selected': e.path === F.sel ? 'true' : 'false',
         ...(e.dir ? { 'aria-expanded': isOpen ? 'true' : 'false' } : {}),
-        style: `padding-left:${8 + depth * 14}px`,
+        vars: { '--fv-depth': depth },
         title: `${e.path}${e.size != null ? ' · ' + fmtSize(e.size) : ''}${e.ignored ? ' · gitignored' : ''}${e.link ? ' · symlink' : ''}${e.dir ? ' · double-click to open folder' : ''}`,
         onclick: ev => { ev.preventDefault(); F.sel = e.path; e.dir ? toggle(e.path) : (location.hash = addr(F.root, e.path)); },
         ondblclick: e.dir ? ev => { ev.preventDefault(); location.hash = addr(F.root, e.path); } : null,
-      }, h('span', { class: 'tw' }, e.dir ? (isOpen ? '▾' : '▸') : ''),
-        h('span', { class: 'fvi' }, entryBadge(e)),
+      }, h('span', { class: 'fv-twisty' }, e.dir ? (isOpen ? '▾' : '▸') : ''),
+        h('span', { class: 'fv-badge' }, entryBadge(e)),
         h('span', { class: 'nm' }, e.name)));
     }
     F.list.replaceChildren(frag);
@@ -365,7 +365,7 @@
     hits.forEach((x, i) => {
       const { dir, name } = splitPath(x.path);
       const hp = h('div', { class: 'hp' },
-        h('span', { class: 'fvi' }, badgeFor(name)),
+        h('span', { class: 'fv-badge' }, badgeFor(name)),
         dir ? h('span', { class: 'hdir' }, `${dir}/`) : null,
         h('b', { class: 'hname' }, name),
         x.line ? h('span', { class: 'hlno' }, `:${x.line}`) : null);
@@ -453,18 +453,19 @@
     } else {
       const openEntry = e => { location.hash = addr(F.root, e.path); };
       const trs = entries.map(e => h('tr', {
-        class: `fvf-row${e.ignored ? ' ign' : ''}`, tabindex: '0', 'data-p': e.path, 'data-q': qPath(e.path, 0, e),
+        class: e.ignored ? 'dim' : null, tabindex: '0', 'data-open': '', 'data-p': e.path, 'data-q': qPath(e.path, 0, e),
         title: `${e.path}${e.size != null ? ' · ' + fmtSize(e.size) : ''}${e.ignored ? ' · gitignored' : ''}${e.link ? ' · symlink' : ''}`,
         onclick: () => openEntry(e),
         onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openEntry(e); } },
       },
-        h('td', { class: 'fvf-n' }, h('div', { class: 'fvf-namewrap' }, h('span', { class: 'fvi' }, entryBadge(e)), h('span', { class: 'fvf-name' }, e.name))),
-        h('td', { class: 'fvf-s' }, e.dir ? '—' : fmtSize(e.size)),
-        h('td', { class: 'fvf-m' }, fmtTime(e.mtime))));
-      content = h('table', { class: 'fvf' },
-        h('thead', {}, h('tr', {}, h('th', { class: 'fvf-n' }, 'Name'), h('th', { class: 'fvf-s' }, 'Size'), h('th', { class: 'fvf-m' }, 'Modified'))),
-        h('tbody', {}, ...trs));
-      if (more) content.append(h('div', { class: 'fv-more' }, `… ${more} more entries in this folder`));
+        h('td', {}, h('div', { class: 'fv-fname' }, h('span', { class: 'fv-badge' }, entryBadge(e)), h('span', {}, e.name))),
+        h('td', { class: 'num fv-col-s' }, e.dir ? '—' : fmtSize(e.size)),
+        h('td', { class: 'num fv-col-m' }, fmtTime(e.mtime))));
+      content = [
+        h('table', { class: 'ui-table auto sticky fv-ftable' },
+          h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num fv-col-s' }, 'Size'), h('th', { class: 'num fv-col-m' }, 'Modified'))),
+          h('tbody', {}, ...trs)),
+        more ? h('div', { class: 'fv-more' }, `… ${more} more entries in this folder`) : null];
     }
     viewer(h('div', {}, head, h('div', { class: 'fv-body fv-folderbody' }, content)));
     F.main.scrollTop = 0;
@@ -497,11 +498,12 @@
   function hexView(f) {
     if (!f.hex?.length) return null;
     const rows = f.hex.map(r => h('tr', {}, h('td', { class: 'ho' }, r.offset), h('td', { class: 'hb' }, r.bytes), h('td', { class: 'ha' }, r.ascii)));
-    return h('div', { class: 'fv-hex' },
-      h('div', { class: 'fv-hexhead' }, f.hex_truncated ? 'First 256 bytes' : 'Preview'),
-      h('table', { class: 'hexv' },
+    const p = ui.panel(f.hex_truncated ? 'First 256 bytes' : 'Preview', null,
+      h('table', { class: 'ui-table auto fv-hexv' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Offset'), h('th', {}, 'Bytes'), h('th', {}, 'ASCII'))),
         h('tbody', {}, ...rows)));
+    p.classList.add('fv-hex');
+    return p;
   }
 
   function imageView(f, name) {
@@ -552,7 +554,7 @@
   }
 
   function scrollToLine(line) {
-    const code = F.main.querySelector('.codev .sy-code'); if (!code) return;
+    const code = F.main.querySelector('.fv-code .sy-code'); if (!code) return;
     const cs = getComputedStyle(code);
     const lh = parseFloat(cs.lineHeight) || 18;
     const pad = parseFloat(cs.paddingTop) || 8;
@@ -587,8 +589,8 @@
     let body, mount = null;
     switch (f.kind) {
       case 'markdown': {
-        const fm = f.frontmatter?.length ? h('div', { class: 'fm' }, h('table', {}, ...f.frontmatter.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', { html: v }))))) : null;
-        const md = h('div', { class: 'mdv', html: f.html });
+        const fm = f.frontmatter?.length ? h('div', { class: 'fv-fm' }, ui.kv(f.frontmatter.map(([k, v]) => [k, h('span', { html: v })]))) : null;
+        const md = h('div', { class: 'fv-md', html: f.html });
         decorateMarkdown(md);
         body = h('div', {}, fm, md);
         break;
@@ -602,10 +604,10 @@
         break;
       }
       case 'pdf':
-        body = h('div', { class: 'fv-panel' },
-          h('div', { class: 'fv-paneltitle' }, f.name),
+        body = ui.panel(f.name, null, h('div', { class: 'ui-panel-b' },
           h('div', { class: 'muted' }, `PDF document · ${fmtSize(f.size)}`),
-          h('a', { class: 'btn primary', href: f.raw, target: '_blank', rel: 'noopener' }, 'Open PDF in a new tab'));
+          h('a', { class: 'btn primary', href: f.raw, target: '_blank', rel: 'noopener' }, 'Open PDF in a new tab')));
+        body.classList.add('fv-pdf');
         break;
       case 'too_large':
         body = h('div', { class: 'fv-panelwrap' },
@@ -676,7 +678,7 @@
     const saveBtn = h('button', { type: 'button', class: 'btn sm primary', title: 'Write the file on the Tower (⌘S / Ctrl+S, Shift+Enter or ⌘Enter)', disabled: true, onclick: () => saveEdit(false) }, 'Save');
     const cancelBtn = h('button', { type: 'button', class: 'btn sm', title: 'Back to the view (Esc)', onclick: () => leaveEdit() }, 'Cancel');
     const e = { r: s.root, p: s.path, name, sha: s.sha, eol: s.eol, base: s.text, disk: null, busy: false, ta, mark, status, bar, saveBtn };
-    const box = h('div', { class: 'fved' },
+    const box = h('div', { class: 'fv-ed' },
       h('div', { class: 'fv-head' },
         h('div', { class: 'fp', title: F.info?.abs || s.path, 'data-q': qPath(s.path) }, parent(s.path) ? `${parent(s.path)}/` : '', h('b', {}, name), ' ', mark),
         h('span', { class: 'meta' }, `${s.eol === 'crlf' ? 'CRLF' : 'LF'} · ${fmtSize(s.size)}`),
@@ -801,7 +803,7 @@
       && qMove > qKey && qEl?.isConnected && !window.matchMedia(MOBILE).matches) {
       let p = null;
       try { p = JSON.parse(qEl.dataset.q); } catch { p = null; }
-      if (p) { ev.preventDefault(); ev.stopImmediatePropagation(); qMove = 0; zw.q.grab(p); return; }
+      if (p) { ev.preventDefault(); ev.stopImmediatePropagation(); qMove = 0; ui.q.grab(p); return; }
     }
     qKey = performance.now();   // a plain keystroke into the field: a parked pointer is no intent to grab
   }, true);

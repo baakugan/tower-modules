@@ -1,0 +1,8 @@
+/* mod-dossier: the dossier page under a dossier's record title (facts by section, then the recent events). The
+   prefix is `dossier`, not `ds`: the kernel's door-settings dialog owns `.ds-…`. */
+.dossier-page { margin: var(--s8) 0 var(--s14); }
+.dossier-row { display: grid; grid-template-columns: minmax(9em, 14em) 1fr; gap: var(--s4) var(--s14); padding: var(--s4) 0; cursor: pointer; }
+.dossier-row.ended { opacity: .55; }
+.dossier-val { white-space: pre-wrap; }
+.dossier-row.ended .dossier-val { text-decoration: line-through; }
+.dossier-more { margin-top: var(--s6); }
