@@ -177,16 +177,16 @@ ui.pages.mail = { title: mt('title'), icon: '✉️', show: showMail, gear: mlGe
   crumbs: () => ML.tab === 'newsletter' ? [{ t: mt('tab.newsletter'), href: '#mail&tab=newsletter' }, { t: mt(ML.sub === 'stats' ? 'tab.nl_stats' : 'tab.nl_write'), cur: true }] : [] };
 
 /* ── shared bits ──────────────────────────────────────────────────────────────────────────────── */
-/* The page's look is the Start page's (app.css): .scroll box, .wk-sg section headings, .start grid of .scard cards.
+/* The page's look is the Start page's (app.css): .scroll box, .ui-head section headings, .start grid of .scard cards.
    Only what the kernel has no class for lives in ui/mail.css (Module::ui_css, served in /modules.css). */
 const mlTd = (...k) => h('td', {}, ...k);
 const mlTable = (heads, rows) => h('table', { class: 'mail-tbl' }, h('thead', {}, h('tr', {}, heads.map(k => h('th', {}, k)))), h('tbody', {}, rows));
 const mlRow = (...k) => h('div', { class: 'mail-row' }, ...k);
 const mlHint = (...k) => h('span', { class: 'mail-hint' }, ...k);
 const mlP = txt => h('p', { class: 'mail-p' }, txt);
-const mlH = txt => h('div', { class: 'wk-sg', style: 'margin-top:22px' }, txt);
-/** One section of a page: the Start page's .wk-sg heading, then its body. Inside .mail-steps it gets its number. */
-const mlSec = (title, ...k) => h('section', { class: 'mail-sec' }, h('div', { class: 'wk-sg' }, title), ...k);
+const mlH = txt => h('div', { class: 'ui-head', style: 'margin-top:22px' }, txt);
+/** One section of a page: the Start page's .ui-head heading, then its body. Inside .mail-steps it gets its number. */
+const mlSec = (title, ...k) => h('section', { class: 'mail-sec' }, h('div', { class: 'ui-head' }, title), ...k);
 /** A figure card in the Start page's look (.start grid of .scard): icon, label, sub line, the number. */
 const mlStat = (icon, label, value, sub) => h('div', { class: 'scard' }, h('span', { class: 'ic' }, icon),
   h('div', { class: 'grow' }, h('div', { class: 'nm' }, label), sub ? h('div', { class: 'muted small', title: sub }, sub) : null), h('span', { class: 'n' }, String(value ?? '—')));
@@ -553,7 +553,7 @@ async function mlOverview(sc) {
   sc.append(mlCards(mlStat('👥', mt('o.clients'), c.clients), mlStat('📧', mt('o.with_email'), c.with_email), mlStat('★', mt('o.good'), c.good_customer),
     mlStat('✓', mt('o.mail_sent'), c.mail_sent), mlStat('📒', mt('o.ledger'), l.total), mlStat('🛠', mt('o.repairs'), l.pending_repairs),
     mlStat('🕒', mt('o.last_send'), mlWhen(l.last_send).slice(0, 10) || '—', mlWhen(l.last_send).slice(11)), mlStat('📥', mt('o.queue'), (d.queue || {}).total), mlStat('⧉', mt('o.dups'), c.duplicate_emails)));
-  const panel = (title, heads, rows) => h('section', { class: 'mail-sec', style: 'flex:1 1 280px;min-width:260px;margin-top:0' }, h('div', { class: 'wk-sg' }, title), mlTable(heads, rows));
+  const panel = (title, heads, rows) => h('section', { class: 'mail-sec', style: 'flex:1 1 280px;min-width:260px;margin-top:0' }, h('div', { class: 'ui-head' }, title), mlTable(heads, rows));
   const wrap = h('div', { style: 'display:flex;gap:24px;flex-wrap:wrap;max-width:1100px;margin-top:22px' });
   wrap.append(
     panel(mt('o.kinds'), ['', 'n'], (c.order_kinds || []).map(x => h('tr', {}, mlTd(x.value || mt('o.empty')), mlTd(String(x.n))))),

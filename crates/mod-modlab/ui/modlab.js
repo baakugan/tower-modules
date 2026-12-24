@@ -1,6 +1,6 @@
 /* Modlab (shared crate mod-modlab, ADR 0042/0044) — `#modlab`: the playground. The overview is a numbered list of
    every experiment (active and parked alike) under the heading „Current Experiments", in the kernel's list pattern
-   (.wk-row / .wk-sg / ol.wk-guides, as the wiki's guides list); status, dates and plan live in the kernel tooltip.
+   (.ui-list / .ui-head / ol.ui-ol, as the wiki's guides list); status, dates and plan live in the kernel tooltip.
    `#modlab&x=<slug>` mounts one experiment: its index.html, its style.css (scoped), its main.js (ES module, dynamic
    import — only now, never in /modules.js). Leaving runs the experiment's cleanups and removes its root and style.
    Served inside /modules.js after app.js, so it uses the kernel globals: h, $, api, toast, fail, ask, S, renderSide,
@@ -55,7 +55,7 @@
   }
 
   /* ── the overview list ─────────────────────────────────────────────────────────────────────────────── */
-  /** One experiment as a list row: the kernel's list pattern (ol.wk-guides > li > button.wk-slot, as the wiki's
+  /** One experiment as a list row: the kernel's list pattern (ol.ui-ol > li > button.ui-slot, as the wiki's
    *  guides list); icon + title, the spec in the kernel tooltip. */
   function mlItem(e) {
     const href = `#modlab&x=${e.slug}`;
@@ -66,9 +66,9 @@
     const rows = [[mlT('status'), mlT(e.status) ?? e.status], [mlT('created'), e.created], [mlT('backend'), mlT(e.has_backend ? 'yes' : 'no')]];
     if (e.plan) rows.push([mlT('plan'), e.plan]);
     // kernel tooltip (ADR 0020): the spec on the element AND a data-tip anchor attribute
-    return h('li', {}, h('button', { class: 'wk-slot', type: 'button', 'data-href': href, 'data-title': e.title, 'aria-label': e.title, 'data-slug': e.slug, 'data-tip': '',
+    return h('li', {}, h('button', { class: 'ui-slot', type: 'button', 'data-href': href, 'data-title': e.title, 'aria-label': e.title, 'data-slug': e.slug, 'data-tip': '',
       tip: { kind: 'object', head: e.title, body: e.summary, sections: [{ head: mlT('experiment'), rows }] },
-      onclick: () => { if (location.hash !== href) history.pushState(null, '', href); mlRoute(); } }, icon, h('span', { class: 'wk-nm' }, e.title)));
+      onclick: () => { if (location.hash !== href) history.pushState(null, '', href); mlRoute(); } }, icon, h('span', { class: 'ui-nm' }, e.title)));
   }
   async function mlDropOrphan(o) {
     if (!await ask(mlT('dropAsk', o.slug, o.keys), mlT('del'))) return;
