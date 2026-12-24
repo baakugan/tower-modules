@@ -1,11 +1,11 @@
 /* #view is overflow:hidden (the kernel's pages bring their own scroll box, like .scroll): the list and every
-   mounted experiment fill it and scroll themselves */
-.ml-wrap,[data-modlab]{position:absolute;inset:0;overflow:auto}
-.ml-wrap{padding:16px}
-.ml-ico{width:18px;height:18px;background:currentColor;mask:center / contain no-repeat;pointer-events:none;flex:none}
+   mounted experiment (.ml-x) fill it and scroll themselves */
+.ml-wrap,.ml-x{position:absolute;inset:0;overflow:auto}
+.ml-wrap{padding:var(--s16)}
+/* an SVG icon is painted in the text colour through its mask; the URL comes in as --ml-icon */
+.ml-ico{width:18px;height:18px;background:currentColor;mask:center / contain no-repeat;mask-image:var(--ml-icon);pointer-events:none;flex:none}
 .ml-img{width:18px;height:18px;object-fit:contain;pointer-events:none;flex:none}
-.ml-mono{font-size:.8rem;font-weight:600;letter-spacing:.04em;pointer-events:none}
-.ml-notes{margin-top:24px;display:grid;font-size:.9rem}
-.ml-line{display:flex;align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line);color:var(--ink-2)}
+.ml-mono{font-size:.8rem;font-weight:600;letter-spacing:var(--caps-track-tight);pointer-events:none}
+.ml-notes{margin-top:var(--s24);display:grid;font-size:.9rem}
+.ml-line{display:flex;align-items:center;gap:var(--s12);padding:var(--s6) 0;border-top:1px solid var(--line);color:var(--ink-2)}
 .ml-line.ml-err{color:var(--warn)}
-.ml-empty{color:var(--muted)}

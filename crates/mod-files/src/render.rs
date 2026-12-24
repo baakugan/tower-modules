@@ -374,7 +374,7 @@ fn callouts(evs: Vec<Event<'_>>) -> Vec<Event<'_>> {
                             title
                         };
                         out.push(Event::Html(CowStr::from(format!(
-                            "<div class=\"callout\" data-callout=\"{}\"><div class=\"callout-title\">{}</div><div class=\"callout-body\">",
+                            "<div class=\"fv-callout\" data-callout=\"{}\"><div class=\"fv-callout-title\">{}</div><div class=\"fv-callout-body\">",
                             esc(&kind),
                             esc(&title)
                         ))));
@@ -503,7 +503,7 @@ pub fn code_file(src: &str, name: &str) -> String {
         gutter.push('\n');
     }
     format!(
-        "<div class=\"codev\"><pre class=\"ln\" aria-hidden=\"true\">{gutter}</pre><pre class=\"sy-code\">{}</pre></div>",
+        "<div class=\"fv-code\"><pre class=\"ln\" aria-hidden=\"true\">{gutter}</pre><pre class=\"sy-code\">{}</pre></div>",
         highlight(src, syn)
     )
 }
@@ -589,7 +589,7 @@ fn numeric_cell(s: &str) -> bool {
 pub fn csv_table(src: &str) -> (String, usize, usize) {
     let rows = parse_csv(src);
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let mut h = String::from("<div class=\"csvv\"><table>");
+    let mut h = String::from("<div class=\"fv-csv\"><table>");
     if rows.is_empty() {
         h.push_str("</table></div>");
         return (h, 0, 0);
@@ -761,7 +761,7 @@ mod tests {
         assert_eq!(fm[0], ("tags".into(), "a, b".into()));
         assert!(fm[1].1.contains("<a class=\"wl\" href=\"#files&amp;r=vault&amp;p=notes/Target%20Note.md\">"), "{:?}", fm[1]);
         let h = n.html;
-        assert!(h.contains("<div class=\"callout\" data-callout=\"warning\"><div class=\"callout-title\">Careful</div>"), "{h}");
+        assert!(h.contains("<div class=\"fv-callout\" data-callout=\"warning\"><div class=\"fv-callout-title\">Careful</div>"), "{h}");
         assert!(h.contains("body text"), "{h}");
         assert!(!h.contains("[!warning]"), "{h}");
         assert!(h.contains("type=\"checkbox\""), "{h}");

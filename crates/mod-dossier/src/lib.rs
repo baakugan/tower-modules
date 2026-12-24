@@ -22,7 +22,7 @@ pub mod tools;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
-use tower_core::module::{McpTool, Module, WriteHook};
+use tower_core::module::{McpTool, Module, UiCss, WriteHook};
 use tower_core::schema::{Entity, Kind, Target, col, formula, ic, rel_fk, rel_ro};
 use tower_core::{Migration, now};
 
@@ -412,8 +412,11 @@ impl Module for DossierModule {
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/dossier.js"))
     }
+    fn ui_css(&self) -> Option<UiCss> {
+        Some(UiCss { prefix: "dossier", css: include_str!("../ui/dossier.css") })
+    }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-dossier")
+        Some("../tower-modules/crates/mod-dossier")
     }
 }
 
@@ -478,6 +481,15 @@ pub(crate) mod testutil {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = DossierModule::new(DossierInstance::private());
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
 
     #[test]
     fn module_shape_and_seed() {

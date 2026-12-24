@@ -26,7 +26,7 @@
   // Shortcut labels come from the central registry (ADR 0020 §7): every '⌘/Strg-…' hint below is
   // rendered from a display-only binding (no run → never dispatches; the keydown handlers in this
   // file stay the dispatchers), so a label can never drift from the combo it describes.
-  const KEYS = (window.zw || {}).keys;
+  const KEYS = (window.ui || {}).keys;
   if (KEYS) {
     KEYS.register({ id: 'lab.prev', combo: 'ArrowLeft' });
     KEYS.register({ id: 'lab.next', combo: 'ArrowRight' });
@@ -68,6 +68,7 @@
   api('/api/m/lab/tools').then(d => { useTools(d && d.tools); if (U && U.rebuildTabs) U.rebuildTabs(); }).catch(() => {});
   const OP_LABEL = { flip_h: '⇋ horizontal', flip_v: '⇵ vertikal' };
   const STATUS_LABEL = { pending: 'wartend', running: 'läuft', done: 'fertig', error: 'Fehler', cancelled: 'abgebrochen' };
+  const STATUS_TONE = { pending: 'warn', running: 'warn', done: 'ok', error: 'bad', cancelled: 'quiet' };
 
   // ── last-mode memory (replaces the old IndexedDB slot) ───────────────────────────────────────
   function lastGet() {
@@ -114,7 +115,7 @@
     clearInterval(st.timer);
     if (st.mo) st.mo.disconnect();
     document.removeEventListener('keydown', escKey);
-    if (st.onUndone) document.removeEventListener('zw:undone', st.onUndone);
+    if (st.onUndone) document.removeEventListener('ui:undone', st.onUndone);
     if (st.el && st.el.isConnected) st.el.remove();
   }
   const onLabPage = () => S.review && S.page === 'lab' && !S.start && !S.hist && !S.doc;
@@ -324,21 +325,21 @@
     mirrorIn.onchange = () => { try { if (mirrorIn.checked) localStorage.setItem(mirrorKey, '1'); else localStorage.removeItem(mirrorKey); } catch (e) { /* private mode */ } };
     const mirrorRow = h('label', { class: 'lab-check', title: 'Für Möbel mit Spiegel oder Spiegelglas: statt Kamera, Stativ und Studio spiegelt es nur noch hellen, leeren Raum. Tönung und Rahmen bleiben. Wird pro Produkt gemerkt.' },
       mirrorIn, ' Spiegel neutralisieren (Studio nicht spiegeln)');
-    const fixIn = h('textarea', { class: 'lab-ta', rows: 2, placeholder: 'optional, z. B. remove the floor shadow on the left' });
-    const hintNobg = h('div', { class: 'lab-field' },
+    const fixIn = h('textarea', { class: 'inp', rows: 2, placeholder: 'optional, z. B. remove the floor shadow on the left' });
+    const hintNobg = h('div', { class: 'ui-stack' },
       h('p', { class: 'lab-hint' }, 'Stellt das Produkt frei auf reines Weiß (FLUX 3 Klein). Ergebnis ist ein Bild auf weißem Grund, keine Transparenz.'),
       wheelRow, mirrorRow,
-      h('label', {}, 'Nachbessern: was ist im Bereich falsch?'), fixIn,
+      ui.field('Nachbessern: was ist im Bereich falsch?', fixIn),
       h('p', { class: 'lab-hint' }, 'Nachbessern: ein fertiges Ergebnis rechts auswählen und dort einen Bereich aufziehen, wo der Hintergrund nicht sauber entfernt ist. Nur dieser Bereich wird neu gerechnet — alles außerhalb bleibt pixelgenau wie im Ergebnis.'));
 
-    const ta = h('textarea', { class: 'lab-ta', rows: 3, placeholder: 'Was soll sich am Bild ändern? (Englisch funktioniert am besten)' });
-    const editField = h('div', { class: 'lab-field' }, h('label', {}, 'Bild bearbeiten'), ta,
+    const ta = h('textarea', { class: 'inp', rows: 3, placeholder: 'Was soll sich am Bild ändern? (Englisch funktioniert am besten)' });
+    const editField = h('div', { class: 'ui-stack' }, ui.field('Bild bearbeiten', ta),
       h('p', { class: 'lab-hint' }, 'Optional: im Bild einen Bereich aufziehen — die Änderung bezieht sich dann auf diesen Bereich.'));
 
-    const targetIn = h('input', { class: 'lab-in', placeholder: 'z. B. die Tischplatte / the desk top' });
-    const valueIn = h('input', { class: 'lab-in', placeholder: 'z. B. Salbeigrün (optional)' });
-    const hexIn = h('input', { class: 'lab-in', placeholder: '#8a9a5b (optional, für exakten Farbton)' });
-    const extraIn = h('textarea', { class: 'lab-ta', rows: 2, placeholder: 'optional' });
+    const targetIn = h('input', { class: 'inp', placeholder: 'z. B. die Tischplatte / the desk top' });
+    const valueIn = h('input', { class: 'inp', placeholder: 'z. B. Salbeigrün (optional)' });
+    const hexIn = h('input', { class: 'inp', placeholder: '#8a9a5b (optional, für exakten Farbton)' });
+    const extraIn = h('textarea', { class: 'inp', rows: 2, placeholder: 'optional' });
     const swatch = h('span', { class: 'lab-swatch', title: 'Farbvorschau' });
     const swDrop = h('div', { class: 'lab-drop' }, 'Farbkarte hierher ziehen oder klicken — Farbe wird gemittelt');
     const swIn = h('input', { class: 'lab-filein', type: 'file', accept: 'image/*' });
@@ -390,29 +391,28 @@
       const h2 = v => { const s = Math.round(v / n).toString(16); return s.length < 2 ? '0' + s : s; };
       return ('#' + h2(r) + h2(gg) + h2(b)).toUpperCase();
     }
-    const colorField = h('div', { class: 'lab-field' },
-      h('label', {}, 'Was umfärben?'), targetIn,
-      h('label', {}, 'Farbname (optional)'), valueIn,
-      h('label', {}, 'Farbe (Hex)'),
-      h('div', { class: 'lab-colorrow' }, swatch, hexIn), swDrop,
-      h('label', {}, 'Zusatz (optional)'), extraIn);
+    const colorField = h('div', { class: 'ui-stack' },
+      ui.field('Was umfärben?', targetIn),
+      ui.field('Farbname (optional)', valueIn),
+      ui.field('Farbe (Hex)', h('div', { class: 'lab-colorrow' }, swatch, hexIn)), swDrop,
+      ui.field('Zusatz (optional)', extraIn));
 
     const colorHint = h('p', { class: 'lab-hint' }, 'Mit Hex: Klein markiert die Fläche, die Farbe wird exakt auf die Originalpixel gerechnet. Nur Farbname: Klein färbt direkt um (Farbton ungefähr). Tipp: im Bild einen Bereich aufziehen — mit Hex bleibt alles außerhalb garantiert unverändert.');
 
     // factorize: a headless Blender run (no ComfyUI) — the uploaded 3D model is the source, not a product
-    const dirIn = h('select', { class: 'lab-in' },
+    const dirIn = h('select', { class: 'inp' },
       h('option', { value: '1' }, '1 Ansicht'), h('option', { value: '8' }, '8 Ansichten (rundum)'));
-    const pxIn = h('input', { class: 'lab-in', type: 'number', min: 16, max: 1024, value: 256 });
-    const postIn = h('select', { class: 'lab-in' },
+    const pxIn = h('input', { class: 'inp', type: 'number', min: 16, max: 1024, value: 256 });
+    const postIn = h('select', { class: 'inp' },
       h('option', { value: 'off' }, 'Keine'), h('option', { value: 'palette' }, 'Palette'));
-    const factorizeField = h('div', { class: 'lab-field' },
+    const factorizeField = h('div', { class: 'ui-stack' },
       h('p', { class: 'lab-hint' }, 'Faktorisiert ein hochgeladenes 3D-Modell (.glb/.gltf/.obj) mit Blender zu Sprites — lokal, ohne ComfyUI. Oben das Modell hochladen (bis 512 MB); ein großes Modell lädt ein paar Sekunden, der Fortschritt steht am Ablagefeld.'),
-      h('label', {}, 'Ansichten'), dirIn,
-      h('label', {}, 'Kachelgröße (Pixel)'), pxIn,
-      h('label', {}, 'Nachbearbeitung'), postIn);
+      ui.field('Ansichten', dirIn),
+      ui.field('Kachelgröße (Pixel)', pxIn),
+      ui.field('Nachbearbeitung', postIn));
 
-    const stepsIn = h('input', { class: 'lab-in', type: 'number', min: 1, max: 60, value: 16 });
-    const seedIn = h('input', { class: 'lab-in', type: 'number', placeholder: 'zufällig' });
+    const stepsIn = h('input', { class: 'inp', type: 'number', min: 1, max: 60, value: 16 });
+    const seedIn = h('input', { class: 'inp', type: 'number', placeholder: 'zufällig' });
     const adv = h('details', { class: 'lab-adv' },
       h('summary', {}, 'Erweitert'),
       h('div', { class: 'lab-advrow' }, h('label', {}, 'Steps'), stepsIn),
@@ -435,7 +435,7 @@
 
     // one field block per tool id in the registry; a tool the registry gains without a block here gets
     // the plain edit field, so a new entry can never crash the cockpit.
-    const fields = { freisteller: h('div', { class: 'lab-field' }, hintNobg), bearbeiten: editField, umfaerben: h('div', { class: 'lab-field' }, colorField, colorHint), factorize: factorizeField };
+    const fields = { freisteller: hintNobg, bearbeiten: editField, umfaerben: h('div', { class: 'ui-stack' }, colorField, colorHint), factorize: factorizeField };
     const fieldBox = h('div', {}, fields[st.tool] || editField);
     function setMode(m) {
       if (!MODE_LABEL[m]) m = (LAB_TOOLS[0] || {}).id;   // an unknown/legacy id was never in the registry
@@ -678,7 +678,7 @@
       if (run.tool !== 'flip' && run.params && run.params.from_run) lbl += ' · Nachbessern #' + run.params.from_run;
       const top = [h('b', {}, lbl),
         h('span', { class: 'lab-time' }, (run.created_at || '').slice(11, 16)),
-        h('span', { class: 'lab-chip lab-st-' + run.status }, STATUS_LABEL[run.status] || run.status)];
+        ui.state(STATUS_LABEL[run.status] || run.status, STATUS_TONE[run.status])];
       if ((run.actor || '').indexOf('mcp:') === 0) top.push(h('span', { class: 'lab-mcp' }, 'via MCP'));
       const info = [h('div', { class: 'lab-trow' }, ...top)];
       // the words that drove the run: the user's own prompt/note; older runs: the edit text or colour pick
@@ -729,7 +729,7 @@
       lbl += ' · ' + runs.length + ' Bilder';
       const stat = active.length ? 'running' : done.length === runs.length ? 'done' : done.length ? 'done' : (runs.find(r => r.status === 'error') ? 'error' : 'cancelled');
       const top = [h('b', {}, lbl), h('span', { class: 'lab-time' }, (r0.created_at || '').slice(11, 16)),
-        h('span', { class: 'lab-chip lab-st-' + stat }, done.length + '/' + runs.length + ' fertig')];
+        ui.state(done.length + '/' + runs.length + ' fertig', STATUS_TONE[stat])];
       if ((r0.actor || '').indexOf('mcp:') === 0) top.push(h('span', { class: 'lab-mcp' }, 'via MCP'));
       const kids = [h('div', { class: 'lab-trow' }, ...top)];
       const pp = r0.params || {};
@@ -770,7 +770,7 @@
     }
     function paintQueue() {
       queue.textContent = '';
-      if (!st.runs.length) { queue.appendChild(h('div', { class: 'lab-queue-empty' }, 'Noch keine Läufe für dieses Produkt.')); return; }
+      if (!st.runs.length) { queue.appendChild(ui.empty('Noch keine Läufe für dieses Produkt.')); return; }
       // runs arrive newest first; a group is placed where its newest member is
       const groups = {};
       st.runs.forEach(r => { const g = r.params && r.params.group; if (g) (groups[g] = groups[g] || []).push(r); });
@@ -882,7 +882,7 @@
       if (!st.upload) { try { const row2 = await api('/api/rows/products/' + st.productId); st.images = row2.images || []; paintSources(); } catch (e) { /* best effort */ } }
       refresh();
     };
-    document.addEventListener('zw:undone', st.onUndone);
+    document.addEventListener('ui:undone', st.onUndone);
     // tick() skips while a poll is in flight; refresh() waits for it, then repaints for sure.
     async function refresh() {
       for (let i = 0; i < 20 && st.busy; i++) await new Promise(r => setTimeout(r, 100));
@@ -1018,9 +1018,9 @@
       .catch(e => { if (onLabPage() && curAddr === addr) $('#view').replaceChildren(h('div', { class: 'lab-stage-empty' }, 'AD-' + nr + ': ' + (e && e.message || e))); });
     else openLabUpload();
   }
-  zw.pages.lab = { title: 'Image Lab', icon: '🎨', show: showLabPage, addr: () => curAddr };
+  ui.pages.lab = { title: 'Image Lab', icon: '🎨', show: showLabPage, addr: () => curAddr };
   // surface "rows" reaches the page from its row actions only: not listed in the ⌘O switcher (ADR 0037)
-  api('/api/m/lab/surface').then(d => { if (d && d.surface === 'rows') zw.pages.lab.search = false; }).catch(() => {});
+  api('/api/m/lab/surface').then(d => { if (d && d.surface === 'rows') ui.pages.lab.search = false; }).catch(() => {});
   // another lab address while the page is open (typed / pasted / a row action) → show it; the kernel only
   // calls show() when the page itself changes
   addEventListener('hashchange', () => {
@@ -1040,7 +1040,7 @@
     }).catch(fail);
   }
 
-  zw.registerModule({
+  ui.registerModule({
     id: 'lab',
     actions: {
       // ctx.ids[0] is the product ROW id (not the AD number) — resolve the row, then open.

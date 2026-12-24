@@ -24,7 +24,7 @@ use tower_core::module::{Host, Module, UiCss};
 pub use assets::dev_env;
 pub use kv::Kv;
 
-/// Stable module id: URL segment `/api/m/modlab`, `_migrations.module`, `zw.pages.modlab`.
+/// Stable module id: URL segment `/api/m/modlab`, `_migrations.module`, `ui.pages.modlab`.
 pub const ID: &str = "modlab";
 
 const MIGRATIONS: &[Migration] = &[Migration { name: "001_init", sql: include_str!("../migrations/001_init.sql") }];
@@ -301,7 +301,7 @@ impl Module for ModlabModule {
         &[ID]
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-modlab")
+        Some("../tower-modules/crates/mod-modlab")
     }
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS
@@ -349,6 +349,15 @@ mod tests {
 
     fn inst(env_prefix: &'static str, lang: Lang) -> ModlabInstance {
         ModlabInstance { app: "test", env_prefix, lang, experiments: &EXPERIMENTS }
+    }
+
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = ModlabModule::new(inst("TW", Lang::En));
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
     }
 
     fn host(name: &str) -> (Arc<Host>, std::path::PathBuf) {

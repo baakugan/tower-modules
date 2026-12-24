@@ -37,7 +37,7 @@ use std::sync::{Arc, OnceLock};
 use tower_core::module::{McpTool, Module, UiCss};
 use tower_core::{Db, Migration};
 
-/// Stable module id: URL `/api/m/mail`, `_migrations.module`, `zw.pages.mail`.
+/// Stable module id: URL `/api/m/mail`, `_migrations.module`, `ui.pages.mail`.
 pub const ID: &str = "mail";
 /// Permission a user needs for the Mail page.
 pub const PERMISSION: &str = "mail";
@@ -461,7 +461,7 @@ impl Module for MailModule {
         Some(UiCss { prefix: "mail", css: include_str!("../ui/mail.css") })
     }
     fn crate_dir(&self) -> Option<&'static str> {
-        Some("~/projects/tower-modules/crates/mod-mail")
+        Some("../tower-modules/crates/mod-mail")
     }
 }
 
@@ -508,6 +508,15 @@ pub(crate) mod testutil {
 mod tests {
     use super::*;
 
+    /// ADR 0060 §7: the module's UI (`ui_css()` under its prefix, `ui_js()`) passes the UI lint.
+    #[test]
+    fn ui_lint() {
+        let m = MailModule::new(MailInstance::private());
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
+            panic!("UI lint (ADR 0060):\n{r}");
+        }
+    }
+
     #[test]
     fn identity_ownership_and_env_flag() {
         let z = testutil::zeitwerk();
@@ -543,6 +552,6 @@ mod tests {
             assert_eq!(d["name"], t.name);
             assert!(d["inputSchema"].is_object());
         }
-        assert!(m.ui_js().unwrap().contains("zw.pages.mail"));
+        assert!(m.ui_js().unwrap().contains("ui.pages.mail"));
     }
 }
