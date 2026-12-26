@@ -566,7 +566,7 @@ mod tests {
         ch.insert("kind".into(), json!("device"));
         ch.insert("opens".into(), json!("#e=parts"));
         let (id, _) = db.write(|c| tower_core::write::create(c, "test", DOSSIER, &ch)).unwrap();
-        let row = db.read(|c| tower_core::query::get_row(c, &entities(Lang::En)[0], id)).unwrap().unwrap();
+        let row = db.read(|c| tower_core::query::get_row(c, &tower_core::schema::DynEntity::from(&entities(Lang::En)[0]), id)).unwrap().unwrap();
         assert_eq!(row["values"]["opens"], "#e=parts");
         assert_eq!(row["values"]["slug"], "hardware");
     }
@@ -602,7 +602,7 @@ mod tests {
         let db = tower_core::Db::open(&path).unwrap();
         // A: the first decodable image (not the PDF, not the undecodable jpg); B: only a trashed one; C: none
         assert_eq!(imgs(&db), vec![(1, 3, 0)]);
-        let row = db.read(|c| tower_core::query::get_row(c, &entities(Lang::En)[0], 1)).unwrap().unwrap();
+        let row = db.read(|c| tower_core::query::get_row(c, &tower_core::schema::DynEntity::from(&entities(Lang::En)[0]), 1)).unwrap().unwrap();
         assert_eq!(row["values"]["cover"], "s3.jpg");
         assert_eq!(db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM documents WHERE row_id = 1 AND deleted_at IS NULL", [], |r| r.get::<_, i64>(0))?)).unwrap(), 4, "documents stay");
         // the backfill ran once: removing the picture and reopening does not bring it back
