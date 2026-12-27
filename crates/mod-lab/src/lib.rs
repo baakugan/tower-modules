@@ -235,6 +235,10 @@ impl Module for LabModule {
     fn ui_css(&self) -> Option<UiCss> {
         Some(UiCss { prefix: "lab", css: include_str!("../ui/lab.css") })
     }
+    /// Run rows (delete, mirror) are undo steps of the user (ADR 0062).
+    fn undo_hooks(&self) -> Vec<std::sync::Arc<dyn tower_core::undo::UndoHook>> {
+        vec![std::sync::Arc::new(runs::RunsUndo)]
+    }
 }
 
 /// Test helper: register this module alone (its migrations then run inside `Db::open`), idempotent and
@@ -366,7 +370,7 @@ mod web {
             .route("/status", get(status))
             .route("/runs", get(list_runs).post(create_run))
             .route("/runs/{id}", delete(delete_run))
-            .route("/runs/{id}/restore", post(restore_run))
+            .route("/delete-many", post(delete_many))
             .route("/runs/{id}/cancel", post(cancel_run))
             .route("/runs/{id}/apply", post(apply_run))
             .route("/runs/{id}/new-product", post(new_product_run))
@@ -408,17 +412,15 @@ mod web {
         let actor = u.name.clone();
         if let Some(images) = b.images.filter(|v| v.len() > 1) {
             let group = runs::new_group();
-            let ids = join(tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<i64>> {
-                // mirrors are cheap: fail-fast on the first bad position before anything was written
-                let reqs: Vec<_> = images.iter().map(|&i| runs::TransformReq { artikel_no: b.artikel_no, op: b.op.clone(), image: i, group: Some(group.clone()), ..Default::default() }).collect();
-                reqs.iter().map(|r| runs::transform(&db, &data, r, &actor)).collect()
-            }))
-            .await??;
-            return Ok(Json(json!({"run_id": ids[0], "run_ids": ids})));
+            // mirrors are cheap: every picture is rendered (fail-fast on a bad position) before anything is written,
+            // and the whole group is one undo step
+            let reqs: Vec<_> = images.iter().map(|&i| runs::TransformReq { artikel_no: b.artikel_no, op: b.op.clone(), image: i, group: Some(group.clone()), ..Default::default() }).collect();
+            let (ids, batch) = join(tokio::task::spawn_blocking(move || runs::transform_many(&db, &data, &reqs, &actor))).await??;
+            return Ok(Json(json!({"run_id": ids[0], "run_ids": ids, "batch": batch})));
         }
         let req = runs::TransformReq { artikel_no: b.artikel_no, op: b.op, image: b.image, upload_sha: b.upload_sha, run_id: b.run_id, group: None };
-        let run_id = join(tokio::task::spawn_blocking(move || runs::transform(&db, &data, &req, &actor))).await??;
-        Ok(Json(json!({"run_id": run_id})))
+        let (ids, batch) = join(tokio::task::spawn_blocking(move || runs::transform_many(&db, &data, std::slice::from_ref(&req), &actor))).await??;
+        Ok(Json(json!({"run_id": ids[0], "batch": batch})))
     }
 
     // ── GET /surface — this instance's front door (ADR 0037), so the ui_js knows its surface ───────
@@ -603,18 +605,24 @@ mod web {
         Ok(Json(json!({"runs": runs})))
     }
 
-    // ── DELETE /runs/{id} — remove a finished run and its picture ───────────────────────────────────
-    async fn delete_run(State(h): S, Path(id): Path<i64>) -> R<Json<Value>> {
+    // ── DELETE /runs/{id} — remove a finished run and its picture (an undo step) ────────────────────
+    async fn delete_run(State(h): S, Extension(u): Extension<User>, Path(id): Path<i64>) -> R<Json<Value>> {
         let (db, data) = (h.db.clone(), h.data.clone());
-        join(tokio::task::spawn_blocking(move || runs::delete_run(&db, &data, id))).await??;
-        Ok(Json(json!({"deleted": id})))
+        let batch = join(tokio::task::spawn_blocking(move || runs::delete_runs(&db, &data, &[id], &u.name))).await??;
+        Ok(Json(json!({"deleted": id, "batch": batch})))
     }
 
-    // ── POST /runs/{id}/restore — undo of a delete (the UI's Cmd/Ctrl+Z) ─────────────────────────────
-    async fn restore_run(State(h): S, Path(id): Path<i64>) -> R<Json<Value>> {
-        let db = h.db.clone();
-        join(tokio::task::spawn_blocking(move || runs::restore_run(&db, id))).await??;
-        Ok(Json(json!({"restored": id})))
+    #[derive(Deserialize)]
+    struct DeleteManyIn {
+        ids: Vec<i64>,
+    }
+
+    // ── POST /delete-many — the runs of one group card, one undo step ─────────────────────────────
+    async fn delete_many(State(h): S, Extension(u): Extension<User>, Json(b): Json<DeleteManyIn>) -> R<Json<Value>> {
+        let (db, data) = (h.db.clone(), h.data.clone());
+        let ids = b.ids.clone();
+        let batch = join(tokio::task::spawn_blocking(move || runs::delete_runs(&db, &data, &ids, &u.name))).await??;
+        Ok(Json(json!({"deleted": b.ids, "batch": batch})))
     }
 
     // ── POST /runs/{id}/cancel ──────────────────────────────────────────────────────────────────────

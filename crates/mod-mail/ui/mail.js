@@ -47,7 +47,7 @@ const MAIL_T = {
     'n.h_when': 'Gestartet', 'n.h_subject': 'Betreff', 'n.h_state': 'Status', 'n.h_sent': 'Gesendet', 'n.h_failed': 'Fehler', 'n.h_opens': 'Öffnungen',
     's.busy': '✉ Newsletter wird gesendet', 's.busy_wait': '✉ Newsletter wartet bis {at}', 's.detail': '{sent} gesendet · {failed} Fehler · {skipped} hatten ihn schon', 's.hint_run': 'Eine Mail pro Sekunde. Der Versand läuft auf dem Server weiter, auch wenn dieses Fenster zu ist.', 's.hint_wait': 'Geht am {at} automatisch weiter.', 's.resume_now': 'Jetzt fortsetzen', 's.resume': 'Fortsetzen (noch {n})', 's.cancel': 'Abbrechen', 's.cancel_q': 'Den wartenden Versand abbrechen? Die restlichen {n} Empfänger bekommen diesen Newsletter dann nicht.', 's.cancel_ok': 'Versand abbrechen', 's.done': 'Fertig: {sent} von {total} gesendet', 's.notify_done': 'Newsletter gesendet', 's.notify_wait': 'Newsletter pausiert bis {at}', 's.daily': 'Heute über Resend: {n} von {limit} Mails · neuer Tag ab {at}', 's.split': 'Heute gehen noch {today} raus, der Rest an den folgenden Tagen.',
     'st.running': 'sendet', 'st.waiting': 'wartet bis {at}', 'st.done': 'fertig', 'st.stopped': 'gestoppt', 'st.error': 'Fehler',
-    'd.title': 'Entwürfe', 'd.hint': 'Jeder Text des Schreibers und jeder bearbeitete Stand bleibt hier. „Übernehmen“ setzt einen Entwurf in Betreff, Text und Produkte; der Stand davor bleibt erhalten.', 'd.edit': 'Bearbeitet', 'd.import': 'Übernommen (alte Vorlage)', 'd.working': 'in Bearbeitung', 'd.apply': 'Übernehmen', 'd.delete': 'Löschen', 'd.restore': 'Wiederherstellen', 'd.deleted': 'Entwurf #{id} gelöscht', 'd.applied': 'Entwurf #{id} übernommen', 'd.picked': 'Produktauswahl des Entwurfs übernommen ({n})', 'd.product': '1 Produkt', 'd.products': '{n} Produkte', 'd.more': 'Mehr laden', 'd.saved': 'Entwurf #{id} · gespeichert {time}', 'd.saving': 'speichert …', 'd.save_err': 'Nicht gespeichert: {e}', 'd.none': 'Noch keine Entwürfe.',
+    'd.title': 'Entwürfe', 'd.hint': 'Jeder Text des Schreibers und jeder bearbeitete Stand bleibt hier. „Übernehmen“ setzt einen Entwurf in Betreff, Text und Produkte; der Stand davor bleibt erhalten.', 'd.edit': 'Bearbeitet', 'd.import': 'Übernommen (alte Vorlage)', 'd.working': 'in Bearbeitung', 'd.apply': 'Übernehmen', 'd.delete': 'Löschen', 'd.restore': 'Wiederherstellen', 'd.deleted': 'Entwurf #{id} gelöscht', 'd.restored': 'Entwurf #{id} wiederhergestellt', 'd.applied': 'Entwurf #{id} übernommen', 'd.picked': 'Produktauswahl des Entwurfs übernommen ({n})', 'd.product': '1 Produkt', 'd.products': '{n} Produkte', 'd.more': 'Mehr laden', 'd.saved': 'Entwurf #{id} · gespeichert {time}', 'd.saving': 'speichert …', 'd.save_err': 'Nicht gespeichert: {e}', 'd.none': 'Noch keine Entwürfe.',
     'n.subjects': 'Vorschläge:', 'n.subject_len': '{n} Zeichen', 'n.subject_long': '{n} Zeichen, lang: im Postfach wird der Rest abgeschnitten', 'n.shop': '↗ Shop',
     'c.intro': 'Eigene Mails: JSON-Datei ablegen (oder einfügen) — die Mails landen in einer Warteschlange, die du prüfst, ansiehst und von Hand sendest. Importieren sendet nie etwas. Automationen nutzen dieselbe Schlange über POST /api/m/mail/custom/import oder das MCP-Werkzeug mail_draft.',
     'c.drop': 'JSON-Datei hier ablegen', 'c.or': 'oder', 'c.pick': 'Datei wählen …', 'c.paste': '… oder JSON einfügen:',
@@ -68,7 +68,7 @@ const MAIL_T = {
     'c.running': 'Sendet …', 'c.stopping': 'Stoppt vor der nächsten Mail …',
     'c.send_off': 'Senden ist auf diesem Server aus ({env}=on fehlt). Import, Vorschau und Gesendet funktionieren.',
     'c.bad_to': 'Bitte eine gültige Testadresse eingeben.', 'c.test_ok': 'Testmail an {to} gesendet', 'c.test_unknown': 'Testmail an {to}: Ergebnis unklar',
-    'c.remove_q': 'Mail {id} aus der Warteschlange entfernen?', 'c.removed': '{id} entfernt',
+    'c.remove_q': 'Mail {id} aus der Warteschlange entfernen?', 'c.removed': '{id} entfernt', 'c.rearmed': '{id} freigegeben', 'c.blocked': '{id} gesperrt',
     'c.from': 'Von', 'c.cc': 'Cc', 'c.bcc': 'Bcc', 'c.files': 'Anhänge', 'c.preview_of': 'Vorschau: {id}',
     'state.ready': 'bereit', 'state.sent': 'gesendet', 'state.error': 'Fehler', 'state.total': 'gesamt',
     's.intro': 'Gesendet: jede Mail im Versand-Ledger, neueste zuerst, mit dem, was Resend tatsächlich damit getan hat. Das Ledger heißt nur angenommen; erst das last_event des Anbieters macht daraus zugestellt. „Mit Resend prüfen“ liest nur — es sendet nie erneut.',
@@ -124,7 +124,7 @@ const MAIL_T = {
     'n.h_when': 'Started', 'n.h_subject': 'Subject', 'n.h_state': 'State', 'n.h_sent': 'Sent', 'n.h_failed': 'Failed', 'n.h_opens': 'Opens',
     's.busy': '✉ Sending newsletter', 's.busy_wait': '✉ Newsletter waits until {at}', 's.detail': '{sent} sent · {failed} failed · {skipped} already had it', 's.hint_run': 'One mail per second. The send keeps running on the server when this window is closed.', 's.hint_wait': 'Continues automatically on {at}.', 's.resume_now': 'Resume now', 's.resume': 'Resume ({n} left)', 's.cancel': 'Cancel', 's.cancel_q': 'Cancel the waiting send? The remaining {n} recipients will not get this newsletter.', 's.cancel_ok': 'Cancel send', 's.done': 'Done: {sent} of {total} sent', 's.notify_done': 'Newsletter sent', 's.notify_wait': 'Newsletter paused until {at}', 's.daily': 'Today via Resend: {n} of {limit} mails · new day from {at}', 's.split': '{today} go out today, the rest on the following days.',
     'st.running': 'sending', 'st.waiting': 'waiting until {at}', 'st.done': 'done', 'st.stopped': 'stopped', 'st.error': 'error',
-    'd.title': 'Drafts', 'd.hint': 'Every writer text and every edited state stays here. "Use" puts a draft into subject, text and products; the previous state is kept.', 'd.edit': 'Edited', 'd.import': 'Imported (old template)', 'd.working': 'being edited', 'd.apply': 'Use', 'd.delete': 'Delete', 'd.restore': 'Restore', 'd.deleted': 'Draft #{id} deleted', 'd.applied': 'Draft #{id} in use', 'd.picked': 'Product pick of the draft taken over ({n})', 'd.product': '1 product', 'd.products': '{n} products', 'd.more': 'Load more', 'd.saved': 'Draft #{id} · saved {time}', 'd.saving': 'saving …', 'd.save_err': 'Not saved: {e}', 'd.none': 'No drafts yet.',
+    'd.title': 'Drafts', 'd.hint': 'Every writer text and every edited state stays here. "Use" puts a draft into subject, text and products; the previous state is kept.', 'd.edit': 'Edited', 'd.import': 'Imported (old template)', 'd.working': 'being edited', 'd.apply': 'Use', 'd.delete': 'Delete', 'd.restore': 'Restore', 'd.deleted': 'Draft #{id} deleted', 'd.restored': 'Draft #{id} restored', 'd.applied': 'Draft #{id} in use', 'd.picked': 'Product pick of the draft taken over ({n})', 'd.product': '1 product', 'd.products': '{n} products', 'd.more': 'Load more', 'd.saved': 'Draft #{id} · saved {time}', 'd.saving': 'saving …', 'd.save_err': 'Not saved: {e}', 'd.none': 'No drafts yet.',
     'n.subjects': 'Suggestions:', 'n.subject_len': '{n} characters', 'n.subject_long': '{n} characters, long: inboxes cut the rest', 'n.shop': '↗ Shop',
     'c.intro': 'Custom — bring your own mails. Drop a JSON file (or paste it) and the mails land in a queue you review, preview and send by hand. Importing never sends anything. Automations use the same queue through POST /api/m/mail/custom/import or the MCP tool mail_draft.',
     'c.drop': 'Drop a JSON file here', 'c.or': 'or', 'c.pick': 'Choose file…', 'c.paste': '…or paste JSON:',
@@ -145,7 +145,7 @@ const MAIL_T = {
     'c.running': 'Sending…', 'c.stopping': 'Stopping before the next mail…',
     'c.send_off': 'Sending is off on this server ({env}=on is not set). Import, preview and Sent Out work.',
     'c.bad_to': 'Enter a valid test address.', 'c.test_ok': 'Test mail sent to {to}', 'c.test_unknown': 'Test mail to {to}: outcome unknown',
-    'c.remove_q': 'Remove mail {id} from the queue?', 'c.removed': '{id} removed',
+    'c.remove_q': 'Remove mail {id} from the queue?', 'c.removed': '{id} removed', 'c.rearmed': '{id} re-armed', 'c.blocked': '{id} blocked',
     'c.from': 'From', 'c.cc': 'Cc', 'c.bcc': 'Bcc', 'c.files': 'Attachments', 'c.preview_of': 'Preview: {id}',
     'state.ready': 'ready', 'state.sent': 'sent', 'state.error': 'error', 'state.total': 'total',
     's.intro': 'Sent Out — every mail in the send ledger, newest first, with what Resend actually did with it. The ledger means a mail was accepted; only the provider\'s own last_event upgrades that to delivered. “Verify with Resend” only reads — it never re-sends anything.',
@@ -168,7 +168,15 @@ function mt(key, vars) {
 }
 
 const MAIL_API = '/api/m/mail';
-const ML = { tab: null, sub: 'write', cfg: null, queue: null, sel: new Set(), q: '', so: { category: 'all', q: '', offset: 0, limit: 50 }, poll: null, soPoll: null, tpl: 'default' };
+const ML = { tab: null, sub: 'write', cfg: null, queue: null, sel: new Set(), q: '', so: { category: 'all', q: '', offset: 0, limit: 50 }, poll: null, soPoll: null, tpl: 'default', undone: {} };
+/* Undo (ADR 0062): the page's writes are server batches (`_mail_*` pseudo-entities). After a Cmd+Z or a toast's Undo
+   each open part repaints what it shows of an entity the undo touched: ML.undone[entity], set by the part that shows
+   it (each checks it is still in the page). */
+document.addEventListener('ui:undone', e => {
+  const ents = e.detail?.entities || [];
+  for (const [k, f] of Object.entries(ML.undone)) if (ents.includes(k)) f();
+});
+ML.undone._mail_setting = async () => { const c = await api(`${MAIL_API}/config`).catch(() => null); if (c) ML.cfg = c; };
 
 /* Address: '#mail&tab=<tab>', the newsletter's Statistik sub page adds '&sub=stats' (Erstellen is its base). */
 const mlAddr = () => `#mail&tab=${ML.tab}${ML.tab === 'newsletter' && ML.sub === 'stats' ? '&sub=stats' : ''}`;
@@ -222,7 +230,7 @@ async function mlGear() {
   const save = h('button', { class: 'btn primary', onclick: async () => {
     const lines = t => t.value.split('\n').map(s => s.trim()).filter(Boolean);
     const body = { own: lines(own), trusted: lines(tr), identities: ids.map((i, x) => ({ key: i.key, from: fromIn[x].value.trim(), reply_to: replyIn[x].value.trim() || null })) };
-    try { await api(`${MAIL_API}/gate`, { body }); toast(mt('gate.saved'), 'ok'); done(); }
+    try { const r = await api(`${MAIL_API}/gate`, { body }); if (r.batch) pushUndo(r.batch, mt('gate.saved')); else toast(mt('gate.saved'), 'ok'); done(); }
     catch (e) { fail(e); }
   } }, mt('gate.save'));
   const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
@@ -309,6 +317,7 @@ function mlCustom(sc) {
     let payload; try { payload = JSON.parse(text); } catch (e) { toast(`JSON: ${e.message}`, 'err'); return; }
     const r = await api(`${MAIL_API}/custom/import`, { body: payload }).catch(fail); if (!r) return;
     importStatus.textContent = mt('c.imported', { i: r.imported, u: r.updated, s: r.skipped_duplicates, x: (r.invalid || []).length });
+    pushUndo(r.batch, importStatus.textContent);
     if ((r.invalid || []).length) toast(r.invalid.map(x => `#${x.index}: ${x.error}`).join('\n'), 'warn');
     await mlLoadQueue(body);
   };
@@ -339,6 +348,7 @@ function mlCustom(sc) {
   const filter = h('input', { class: 'inp mail-q', placeholder: mt('c.filter'), value: ML.q, oninput: () => { ML.q = filter.value; mlRenderQueue(body); } });
   const legend = h('span', {});
   const body = h('div', {}); body._legend = legend; body._status = status;
+  ML.undone._mail_queue = () => { if (body.isConnected) mlLoadQueue(body); };
 
   sc.append(mlP(mt('c.intro')), drop, det, mlOff(),
     mlRow(sendBtn, mlHint(mt('c.test_to')), testTo, testBtn, status),
@@ -392,7 +402,8 @@ function mlRenderQueue(body) {
 
 async function mlAct(id, action, body) {
   const r = await api(`${MAIL_API}/custom/row/${encodeURIComponent(id)}`, { body: { action } }).catch(fail); if (!r) return;
-  if (action === 'remove') { ML.sel.delete(id); toast(mt('c.removed', { id })); }
+  if (action === 'remove') ML.sel.delete(id);
+  pushUndo(r.batch, mt({ remove: 'c.removed', ready: 'c.rearmed', error: 'c.blocked' }[action], { id }));
   await mlLoadQueue(body);
 }
 
@@ -467,6 +478,8 @@ function mlTemplateEditor() {
   const saveStatus = mlHint();
   const load = async name => {
     const r = await api(`${MAIL_API}/custom/templates?name=${encodeURIComponent(name || ML.tpl)}`).catch(fail); if (!r) return;
+    // a template whose first save was undone is gone: show the default one
+    if (!r.names.includes(r.name) && r.names.length) return load(r.names.includes('default') ? 'default' : r.names[0]);
     ML.tpl = r.name;
     sel.innerHTML = ''; for (const n of r.names) sel.append(h('option', { value: n, selected: n === r.name }, n));
     text.value = r.text;
@@ -476,8 +489,9 @@ function mlTemplateEditor() {
   const save = h('button', { class: 'btn', onclick: async () => {
     const name = newName.value.trim() || sel.value;
     const r = await api(`${MAIL_API}/custom/templates/${encodeURIComponent(name)}`, { body: { name, text: text.value } }).catch(fail); if (!r) return;
-    saveStatus.textContent = mt('c.tpl_saved', { name: r.name }); newName.value = ''; await load(r.name);
+    saveStatus.textContent = mt('c.tpl_saved', { name: r.name }); newName.value = ''; pushUndo(r.batch, saveStatus.textContent); await load(r.name);
   } }, mt('c.tpl_save'));
+  ML.undone._mail_template = () => { if (box.isConnected) { saveStatus.textContent = ''; load(ML.tpl); } };
   box.append(mlH(mt('c.tpl')), mlP(mt('c.tpl_hint')), mlRow(sel, newName, hint), text, mlRow(save, saveStatus));
   load(ML.tpl);
   return box;
@@ -645,8 +659,9 @@ function mlFuTemplateEditor() {
   sel.onchange = () => load(sel.value);
   const save = h('button', { class: 'btn', onclick: async () => {
     const r = await api(`${MAIL_API}/followup/templates/${encodeURIComponent(sel.value)}`, { body: { text: text.value } }).catch(fail); if (!r) return;
-    st.textContent = mt('c.tpl_saved', { name: r.name }); await load(r.name);
+    st.textContent = mt('c.tpl_saved', { name: r.name }); pushUndo(r.batch, st.textContent); await load(r.name);
   } }, mt('f.tpl_save'));
+  ML.undone._mail_template = () => { if (box.isConnected) { st.textContent = ''; load(sel.value); } };
   const pv = h('button', { class: 'btn', onclick: async () => {
     const r = await api(`${MAIL_API}/followup/preview?template=${encodeURIComponent(sel.value)}`).catch(fail); if (!r) return;
     prev.innerHTML = ''; prev.append(h('div', { class: 'mail-pv' }, h('div', {}, h('b', {}, r.subject)),
@@ -846,8 +861,9 @@ function mlNlWrite(sc, d) {
     if (w.draft_id) await applyDraft(w.draft_id);
     else {
       await flush();
-      const r = await api(`${MAIL_API}/newsletter/drafts`, { body: { subject: w.subject || '', subjects: w.subjects || [], text: w.text || '', featured: featured() } }).catch(fail); if (!r) return;
+      const r = await api(`${MAIL_API}/newsletter/drafts?undo=true`, { body: { subject: w.subject || '', subjects: w.subjects || [], text: w.text || '', featured: featured() } }).catch(fail); if (!r) return;
       W = r.draft; subject.value = W.subject; text.value = W.text; upd(); subjectHint(); reloadDrafts();
+      pushUndo(r.batch, mt('d.applied', { id: W.id }));
     }
     paint();
   };
@@ -899,7 +915,12 @@ function mlNlWrite(sc, d) {
     x.parent_id ? h('span', { class: 'mail-hint' }, `↳ #${x.parent_id}`) : null,
     x.items?.length ? h('span', { class: 'mail-hint' }, mt(x.items.length === 1 ? 'd.product' : 'd.products', { n: x.items.length })) : null,
     W && x.id === W.id ? h('span', { class: 'mail-hint' }, `● ${mt('d.working')}`) : null,
-    x.deleted_at ? h('button', { class: 'btn sm', onclick: async e => { e.stopPropagation(); await api(`${MAIL_API}/newsletter/drafts/${x.id}/restore`, { body: {} }).catch(fail); reloadDrafts(); } }, mt('d.restore'))
+    x.deleted_at ? h('button', { class: 'btn sm', onclick: async e => {
+      e.stopPropagation();
+      const r = await api(`${MAIL_API}/newsletter/drafts/${x.id}/restore`, { body: {} }).catch(fail);
+      if (r) pushUndo(r.batch, mt('d.restored', { id: x.id }));
+      reloadDrafts();
+    } }, mt('d.restore'))
       : h('button', { class: 'btn sm danger', title: mt('d.delete'), 'aria-label': mt('d.delete'), onclick: async e => { e.stopPropagation(); await delDraft(x); } }, '✕'),
     x.source === 'writer' ? h('button', { class: 'btn sm primary', title: mt('w.apply'), onclick: async e => { e.stopPropagation(); await applyDraft(x.id); } }, mt('w.apply')) : null);
   const reloadDrafts = async () => {
@@ -914,19 +935,32 @@ function mlNlWrite(sc, d) {
   };
   const applyDraft = async id => {
     await flush();
-    const r = await api(`${MAIL_API}/newsletter/drafts`, { body: { from: id } }).catch(fail); if (!r) return;
+    const r = await api(`${MAIL_API}/newsletter/drafts?undo=true`, { body: { from: id } }).catch(fail); if (!r) return;
     W = r.draft; subject.value = W.subject; text.value = W.text; upd(); subjectHint();
     if (pick) pick.set(W.items || []);
     pLine.textContent = pick && pick.ids().length ? mt('n.products_line') : '';
-    queueSave(); toast(mt('d.applied', { id: W.id }));
+    queueSave(); pushUndo(r.batch, mt('d.applied', { id: W.id }));
     if (W.items?.length) toast(mt('d.picked', { n: W.items.length }));
     reloadDrafts();
   };
   const delDraft = async x => {
-    const label = mt('d.deleted', { id: x.id });
-    pushUndo(async () => { await api(`${MAIL_API}/newsletter/drafts/${x.id}/restore`, { body: {} }); reloadDrafts(); }, label);
-    await api(`${MAIL_API}/newsletter/drafts/${x.id}`, { method: 'DELETE' }).catch(fail);
-    toast(label); reloadDrafts();
+    const r = await api(`${MAIL_API}/newsletter/drafts/${x.id}`, { method: 'DELETE' }).catch(fail);
+    if (r) pushUndo(r.batch, mt('d.deleted', { id: x.id }));
+    reloadDrafts();
+  };
+  // an undone draft step: the list repaints; when the working copy changed with it (an undone copy is back in the
+  // trash, an undone delete brought a newer one back), the editor follows the server's working copy
+  ML.undone._mail_nl_draft = async () => {
+    if (!dList.isConnected) return;
+    const x = await api(`${MAIL_API}/newsletter`).catch(fail); if (!x || !dList.isConnected) return;
+    const w = x.working || null;
+    if ((w?.id ?? null) !== (W?.id ?? null)) {
+      clearTimeout(saveT); saveT = null;
+      W = w; subject.value = W?.subject || ''; text.value = W?.text || ''; upd(); subjectHint();
+      if (pick) pick.set(W?.items || []);
+      pLine.textContent = pick && pick.ids().length ? mt('n.products_line') : '';
+    }
+    reloadDrafts();
   };
 
   // preview
@@ -995,17 +1029,13 @@ function mlNlWrite(sc, d) {
   const reloadUnsubs = async () => { const x = await api(`${MAIL_API}/newsletter`).catch(fail); if (x && unList.isConnected) paintUnsubs(x.unsubs); };
   const unsub = async (email, remove) => {
     const r = await api(`${MAIL_API}/newsletter/unsub`, { body: { email, remove } }).catch(fail); if (!r) return;
-    const label = mt(remove ? 'n.unsub_undo_rm' : 'n.unsub_undo_on', { e: r.email });
-    if (r.batch) pushUndo(r.batch, label);
-    else if (!r.host && r.changed) pushUndo(async () => {
-      await api(`${MAIL_API}/newsletter/unsub`, { body: { email: r.email, remove: !remove } });
-      if (unList.isConnected) reloadUnsubs();
-    }, label);
+    if (r.batch) pushUndo(r.batch, mt(remove ? 'n.unsub_undo_rm' : 'n.unsub_undo_on', { e: r.email }));
     else if (r.host) toast(mt('n.unsub_done_host', { e: r.email }));
     if (!remove) unEmail.value = '';
     reloadUnsubs();
   };
   paintUnsubs(d.unsubs);
+  ML.undone._mail_nl_unsub = () => { if (unList.isConnected) reloadUnsubs(); };
 
   steps.append(
     pick ? (s => { s.classList.add('wide'); return s; })(mlSec(mt('n.products', { label: d.featured.label }), ...pick.el)) : null,

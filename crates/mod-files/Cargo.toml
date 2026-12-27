@@ -12,6 +12,8 @@ web = ["dep:axum", "tower-core/web"]
 
 [dependencies]
 anyhow.workspace = true
+# the save's undo step goes into the kernel's journal in the app database (ADR 0062)
+rusqlite.workspace = true
 axum = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

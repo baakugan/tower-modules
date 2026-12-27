@@ -454,6 +454,9 @@ impl Module for MailModule {
     fn mcp_tools(&self) -> Vec<McpTool> {
         mcp::tools()
     }
+    fn undo_hooks(&self) -> Vec<Arc<dyn tower_core::undo::UndoHook>> {
+        undo_hooks()
+    }
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/mail.js"))
     }
@@ -465,11 +468,23 @@ impl Module for MailModule {
     }
 }
 
+/// The module's undo hooks (ADR 0062): its own tables the page writes, journaled under `_mail_*` pseudo-entities.
+fn undo_hooks() -> Vec<Arc<dyn tower_core::undo::UndoHook>> {
+    vec![Arc::new(store::SETTING_UNDO), Arc::new(store::QUEUE_UNDO), Arc::new(store::TEMPLATE_UNDO), Arc::new(newsletter::UNSUB_UNDO), Arc::new(drafts::Life)]
+}
+
 /// Test helpers: a throwaway DB with the module's tables.
 #[cfg(test)]
 pub(crate) mod testutil {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Undo `batch` through the kernel's `write::undo`, this module registered (idempotent). Returns the entities it
+    /// touched, one per reverted entry.
+    pub fn undo(db: &Db, batch: i64) -> Vec<String> {
+        tower_core::module::init_registry(&[Arc::new(MailModule::new(MailInstance::private())) as Arc<dyn Module>]).unwrap();
+        db.write(|c| tower_core::write::undo(c, "tester", batch)).unwrap().into_iter().map(|(e, _)| e).collect()
+    }
 
     static N: AtomicUsize = AtomicUsize::new(0);
 

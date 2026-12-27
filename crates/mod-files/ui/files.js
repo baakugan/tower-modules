@@ -737,7 +737,8 @@
     e.busy = false;
     e.saveBtn.disabled = !dirty();
     if (res.status === 200) {
-      toast(`${e.name} saved`);
+      // the save is an undo step (ADR 0062); a save that changed no byte has no batch, so only the plain toast
+      if (res.body.batch) pushUndo(res.body.batch, `${e.name} saved`); else toast(`${e.name} saved`);
       await openFile(e.r, e.p, '');
       refreshParent(e.p);
       return;
@@ -771,6 +772,18 @@
     if (!(await guardLeave('Closing the editor'))) return;
     openFile(e.r, e.p, '');
   }
+
+  /* An undo put a saved file back (Cmd+Z or the toast's Undo): the open view shows stale bytes and the editor a stale
+     sha. A clean editor reloads its source; a dirty one keeps the user's text, and its next save meets the 409
+     conflict bar instead of writing over the restored file. The tree reloads the folder (size, mtime). */
+  document.addEventListener('ui:undone', ev => {
+    if (!ev.detail?.entities?.includes('_files')) return;
+    if (S.page !== 'files' || !S.review || !F.main?.isConnected || F.file == null) return;
+    const e = F.edit;
+    if (e) { if (!dirty()) reloadSource(e); }
+    else openFile(F.root, F.file, F.h, F.l);
+    refreshParent(F.file);
+  });
 
   /* Leaving a dirty editor is never silent. Three doors: another target inside #files (the hash change below —
      the kernel does not re-show the page for it, so this listener is the only one acting), a click that takes

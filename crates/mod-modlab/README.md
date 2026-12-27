@@ -67,7 +67,7 @@ At least one of `index.html` / `main.js`. Every file but `*.rs` and dotfiles is 
 | `ctx.slug`, `ctx.root` | the slug; the element holding `index.html` (inside the shadow root with `isolate = "shadow"`) |
 | `ctx.asset(path)` | URL of a file of the folder |
 | `ctx.api(path, opts)` | kernel `api()` on `/api/m/modlab/x/<slug><path>` (JSON, CSRF handled) |
-| `ctx.kv.get(key, fallback)` · `put(key, value)` · `del(key)` · `list()` | the experiment's key-value namespace: any JSON ≤ 1 MiB, key `^[A-Za-z0-9._-]{1,128}$`; `list()` = `[{key, bytes, updated_at}]` |
+| `ctx.kv.get(key, fallback)` · `put(key, value, opts)` · `del(key, opts)` · `list()` | the experiment's key-value namespace: any JSON ≤ 1 MiB, key `^[A-Za-z0-9._-]{1,128}$`; `list()` = `[{key, bytes, updated_at}]`. `opts = {undo: label}` makes the write an undo step (Undo toast, Cmd+Z); after any undo `document` gets `ui:undone` with `detail.entities` (`_modlab_kv` for KV rows) |
 | `ctx.onLeave(fn)` | run `fn` when the experiment closes (with the returned cleanup) |
 
 Kernel globals (`h`, `api`, `toast`, `ask`, `S`) stay usable. A module's top-level names are private, so an
@@ -78,7 +78,8 @@ them when another page or experiment takes the view, but cannot enforce them. Th
 ### `Ctx` (backend)
 
 `crate::Ctx { slug, host, kv, env_prefix }` (re-exported from `mod-modlab`): `host.db` (read freely), `kv`
-(`get/put/del/list`, blocking: wrap in `crate::blocking(…)`), `ctx.actor()` = `modlab:<slug>`, `ctx.flag("NET")`
+(`get/put/del/list`, blocking: wrap in `crate::blocking(…)`; `put_undoable/del_undoable/del_many_undoable(…, actor,
+label)` journal the write as one undo step and return its batch for the UI's `pushUndo`), `ctx.actor()` = `modlab:<slug>`, `ctx.flag("NET")`
 = `<PREFIX>_MODLAB_<SLUG>_NET=on` (`TW_MODLAB_STARTER_NET`, `ZWERK_MODLAB_STARTER_NET`).
 
 ### CSS isolation
@@ -123,5 +124,5 @@ imported module for the page's life). Backends always need a rebuild.
 ## Routes (`/api/m/modlab`, behind login + CSRF)
 
 `GET /experiments` (`{dev, dev_env, experiments, errors}`) · `GET /assets/{slug}/{*path}` (ETag, `no-cache`) ·
-`/x/{slug}/…` · `GET /kv/{slug}` · `GET|PUT|DELETE /kv/{slug}/{key}` · `GET /orphans` · `DELETE /kv/{slug}`
-(orphans only, else 409).
+`/x/{slug}/…` · `GET /kv/{slug}` · `GET|PUT|DELETE /kv/{slug}/{key}` (`?undo=true` → an undo step, `{batch}`) · `GET /orphans` · `DELETE /kv/{slug}`
+(orphans only, else 409; an undo step, `{deleted, batch}`).

@@ -305,6 +305,9 @@ pub fn unsub_list(c: &Connection) -> Result<Vec<Value>> {
     Ok(v)
 }
 
+/// Local opt-outs (Abmelden without a host record, Entfernen): undo puts the row back or drops it.
+pub static UNSUB_UNDO: tower_core::undo::TableUndo = tower_core::undo::TableUndo::new("_mail_nl_unsub", "mail_nl_unsub", &["email"]);
+
 /// Add (`remove=false`) or drop one opt-out.
 pub fn unsub_set(c: &Connection, email: &str, remove: bool, actor: &str, note: Option<&str>) -> Result<Value> {
     let e = email.trim().to_lowercase();
@@ -319,7 +322,8 @@ pub fn unsub_set(c: &Connection, email: &str, remove: bool, actor: &str, note: O
 
 /// The tab's "Abmelden" (ADR 0034): with a host list the opt-out goes to the host (zwerk: the Kunde becomes
 /// `Abgemeldet`, audited); an address the host does not know — or an instance without a host list — gets a local
-/// `mail_nl_unsub` row instead, so it is blocked either way. `remove` only drops a local opt-out.
+/// `mail_nl_unsub` row instead, so it is blocked either way. `remove` only drops a local opt-out. Either way the change
+/// is an undo step of `actor`, answered as `batch` (the host's batch, or the local row's).
 pub fn unsubscribe(db: &Db, inst: &MailInstance, email: &str, remove: bool, actor: &str, note: Option<&str>) -> Result<Value> {
     let e = email.trim().to_lowercase();
     anyhow::ensure!(crate::render::valid_addr(&e), "invalid address: {email:?}");
@@ -329,8 +333,10 @@ pub fn unsubscribe(db: &Db, inst: &MailInstance, email: &str, remove: bool, acto
             return Ok(json!({"ok": true, "email": e, "changed": true, "host": n, "batch": batch}));
         }
     }
-    let mut v = db.write(|c| unsub_set(c, &e, remove, actor, note))?;
+    let label = format!("{} {e}", if remove { "drop opt-out" } else { "opt-out" });
+    let (mut v, batch) = db.write(|c| store::undoable(c, &UNSUB_UNDO, actor, &label, &[&e], |tx| unsub_set(tx, &e, remove, actor, note)))?;
     v["host"] = json!(0);
+    v["batch"] = json!(batch);
     Ok(v)
 }
 

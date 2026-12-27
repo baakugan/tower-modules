@@ -79,7 +79,7 @@ fn def_sent_out() -> Value {
 
 pub fn draft(db: &Db, inst: &MailInstance, a: &Value) -> Result<Value> {
     let payload = if a.get("mails").is_some() { a.clone() } else { return Err(anyhow!("mails (array) required")) };
-    db.write(|c| store::add_mails(c, inst, &payload))
+    db.write(|c| store::add_mails(c, inst, &payload, None))
 }
 
 pub fn preview(db: &Db, inst: &MailInstance, a: &Value) -> Result<Value> {

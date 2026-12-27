@@ -148,15 +148,16 @@ mod web {
     use super::*;
     use crate::assets::{Listing, Source, content_type, etag};
     use anyhow::anyhow;
-    use axum::extract::{Path, State};
+    use axum::extract::{Path, Query, State};
     use axum::http::{HeaderMap, StatusCode, header};
     use axum::response::{IntoResponse, Response};
     use axum::routing::get;
-    use axum::{Json, Router};
+    use axum::{Extension, Json, Router};
+    use serde::Deserialize;
     use serde_json::{Value, json};
     use std::borrow::Cow;
     use std::sync::OnceLock;
-    use tower_core::module::web::ApiError;
+    use tower_core::module::web::{ApiError, User};
 
     type R = Result<Json<Value>, ApiError>;
 
@@ -230,29 +231,54 @@ mod web {
             None => Err(not_found(format!("{} {key} {}", st.lang.t("Schlüssel", "key"), st.lang.t("nicht gefunden", "not found")))),
         }
     }
-    async fn kv_put_r(State(st): State<Arc<St>>, Path((slug, key)): Path<(String, String)>, Json(value): Json<Value>) -> R {
+    /// `?undo=true` on a KV write: journal it as an undo step of the user and answer with its `batch` (ADR 0062).
+    /// Without it the write is UI state, no step.
+    #[derive(Deserialize)]
+    struct UndoQ {
+        #[serde(default)]
+        undo: bool,
+    }
+
+    /// Label of a KV undo step: `<slug>: <action> <key>`.
+    fn kv_label(st: &St, slug: &str, de: &'static str, en: &'static str, key: &str) -> String {
+        format!("{slug}: {} {key}", st.lang.t(de, en))
+    }
+
+    async fn kv_put_r(State(st): State<Arc<St>>, Extension(u): Extension<User>, Path((slug, key)): Path<(String, String)>, Query(q): Query<UndoQ>, Json(value): Json<Value>) -> R {
         st.live(&slug)?;
         let kv = Kv::new(st.host.db.clone(), &slug);
+        if q.undo {
+            let label = kv_label(&st, &slug, "gespeichert", "saved", &key);
+            let batch = blocking(move || kv.put_undoable(&key, &value, &u.name, &label)).await?;
+            return Ok(Json(json!({"ok": true, "batch": batch})));
+        }
         blocking(move || kv.put(&key, &value)).await?;
         Ok(Json(json!({"ok": true})))
     }
-    async fn kv_del_r(State(st): State<Arc<St>>, Path((slug, key)): Path<(String, String)>) -> R {
+    async fn kv_del_r(State(st): State<Arc<St>>, Extension(u): Extension<User>, Path((slug, key)): Path<(String, String)>, Query(q): Query<UndoQ>) -> R {
         st.live(&slug)?;
         let kv = Kv::new(st.host.db.clone(), &slug);
+        if q.undo {
+            let label = kv_label(&st, &slug, "gelöscht", "deleted", &key);
+            let batch = blocking(move || kv.del_undoable(&key, &u.name, &label)).await?;
+            return Ok(Json(json!({"deleted": batch.is_some(), "batch": batch})));
+        }
         Ok(Json(json!({"deleted": blocking(move || kv.del(&key)).await?})))
     }
     async fn orphans_r(State(st): State<Arc<St>>) -> R {
         let (db, k) = (st.host.db.clone(), st.known());
         Ok(Json(json!({"orphans": blocking(move || kv::orphans(&db, &k.iter().map(String::as_str).collect::<Vec<_>>())).await?})))
     }
-    async fn kv_drop_r(State(st): State<Arc<St>>, Path(slug): Path<String>) -> R {
+    /// Drop an orphaned namespace: always one undo step of the user (every key comes back).
+    async fn kv_drop_r(State(st): State<Arc<St>>, Extension(u): Extension<User>, Path(slug): Path<String>) -> R {
         let (db, k) = (st.host.db.clone(), st.known());
         if k.contains(&slug) {
             let msg = st.lang.t("existiert: seine gespeicherten Daten gehen mit seinem Ordner, nicht von hier", "exists: its stored data goes with its folder, not from here");
             return Err(ApiError(StatusCode::CONFLICT, format!("{} {slug} {msg}", st.lang.t("Experiment", "experiment"))));
         }
-        let n = blocking(move || kv::drop_orphan(&db, &slug, &k.iter().map(String::as_str).collect::<Vec<_>>())).await?;
-        Ok(Json(json!({"deleted": n})))
+        let label = format!("{} {slug} {}", st.lang.t("Gespeicherte Daten von", "Stored data of"), st.lang.t("gelöscht", "deleted"));
+        let (n, batch) = blocking(move || kv::drop_orphan(&db, &slug, &k.iter().map(String::as_str).collect::<Vec<_>>(), &u.name, &label)).await?;
+        Ok(Json(json!({"deleted": n, "batch": batch})))
     }
 
     pub(super) fn router(host: Arc<Host>, inst: &ModlabInstance, src: Source) -> Router {
@@ -317,6 +343,10 @@ impl Module for ModlabModule {
     fn ui_css(&self) -> Option<UiCss> {
         Some(UiCss { prefix: "ml", css: include_str!("../ui/modlab.css") })
     }
+    /// KV writes made with `undo` and every orphan drop are undo steps of the user (ADR 0062).
+    fn undo_hooks(&self) -> Vec<Arc<dyn tower_core::undo::UndoHook>> {
+        vec![Arc::new(kv::KV_UNDO)]
+    }
 }
 
 // ── test fixture: a copy of the starter experiment, embedded and registered like an app's experiments crate ─
@@ -360,11 +390,13 @@ mod tests {
         }
     }
 
+    /// A temp app database. The module is registered (its migration runs in `Db::open`, its undo hook is the one
+    /// `write::undo` finds); idempotent for every test of the process.
     fn host(name: &str) -> (Arc<Host>, std::path::PathBuf) {
+        tower_core::module::init_registry(&[Arc::new(ModlabModule::new(inst("TW", Lang::En))) as Arc<dyn Module>]).unwrap();
         let path = std::env::temp_dir().join(format!("modlab-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let db = Db::open(&path).unwrap();
-        db.write(|c| tower_core::migrate_module(c, ID, ModlabModule::new(inst("TW", Lang::En)).migrations())).unwrap();
         let host = Host { db: Arc::new(db), data: std::env::temp_dir(), events: tokio::sync::broadcast::channel(4).0 };
         (Arc::new(host), path)
     }
@@ -383,6 +415,10 @@ mod tests {
     }
     fn js(b: &[u8]) -> Value {
         serde_json::from_slice(b).unwrap()
+    }
+    /// The shell router behind what the kernel's auth layer adds: the signed-in user.
+    fn router(h: Arc<Host>, inst: &ModlabInstance, src: Source) -> axum::Router {
+        web::router(h, inst, src).layer(axum::Extension(tower_core::module::web::User { name: "alice".into(), csrf: String::new() }))
     }
 
     #[test]
@@ -434,7 +470,7 @@ mod tests {
     #[tokio::test]
     async fn kv_routes() {
         let (h, p) = host("kv");
-        let r = web::router(h.clone(), &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
+        let r = router(h.clone(), &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
         assert_eq!(call(&r, "GET", "/kv/starter/count", None, None).await.0, StatusCode::NOT_FOUND);
         assert_eq!(call(&r, "PUT", "/kv/starter/count", Some("41".into()), None).await.0, StatusCode::OK);
         assert_eq!(call(&r, "PUT", "/kv/starter/count", Some("42".into()), None).await.0, StatusCode::OK);
@@ -474,10 +510,56 @@ mod tests {
         let _ = std::fs::remove_file(p);
     }
 
+    /// `?undo=true` writes, the backend's undoable writes and an orphan drop are undo steps of the user; `write::undo`
+    /// puts the previous value — or the absence of the key — back (ADR 0062).
+    #[tokio::test]
+    async fn kv_undo_steps() {
+        let (h, p) = host("undo");
+        let r = router(h.clone(), &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
+        let undo = |b: &Value| h.db.write(|c| tower_core::write::undo(c, "alice", b.as_i64().expect("a batch"))).unwrap();
+        let get = |k: &str| Kv::new(h.db.clone(), "starter").get(k).unwrap();
+        // a new key, then a new value: each its own step
+        let b1 = js(&call(&r, "PUT", "/kv/starter/n?undo=true", Some("1".into()), None).await.2)["batch"].clone();
+        let b2 = js(&call(&r, "PUT", "/kv/starter/n?undo=true", Some("2".into()), None).await.2)["batch"].clone();
+        // without `undo` a write is UI state, no step
+        assert_eq!(js(&call(&r, "PUT", "/kv/starter/ui", Some("0".into()), None).await.2), json!({"ok": true}));
+        undo(&b2);
+        assert_eq!(get("n"), Some(json!(1)), "the previous value");
+        undo(&b1);
+        assert_eq!(get("n"), None, "a new key is gone again");
+        // a delete with undo comes back; deleting nothing is no step
+        Kv::new(h.db.clone(), "starter").put("n", &json!({"x": 5})).unwrap();
+        let d = js(&call(&r, "DELETE", "/kv/starter/n?undo=true", None, None).await.2);
+        assert_eq!(d["deleted"], true);
+        assert_eq!(get("n"), None);
+        undo(&d["batch"]);
+        assert_eq!(get("n"), Some(json!({"x": 5})));
+        assert_eq!(js(&call(&r, "DELETE", "/kv/starter/none?undo=true", None, None).await.2), json!({"deleted": false, "batch": null}));
+        // a backend's several keys: one step
+        let kv = Kv::new(h.db.clone(), "starter");
+        kv.put("a", &json!("A")).unwrap();
+        let b = kv.put_undoable("b", &json!("B"), "alice", "b").unwrap();
+        assert!(b.is_some());
+        let m = kv.del_many_undoable(&["a", "b", "absent"], "alice", "reset").unwrap();
+        assert_eq!((get("a"), get("b")), (None, None));
+        undo(&json!(m));
+        assert_eq!((get("a"), get("b")), (Some(json!("A")), Some(json!("B"))));
+        // an orphan drop: one step, every row back
+        Kv::new(h.db.clone(), "gone-exp").put("x", &json!(1)).unwrap();
+        Kv::new(h.db.clone(), "gone-exp").put("y", &json!([2])).unwrap();
+        let drop = js(&call(&r, "DELETE", "/kv/gone-exp", None, None).await.2);
+        assert_eq!(drop["deleted"], 2);
+        assert!(js(&call(&r, "GET", "/orphans", None, None).await.2)["orphans"].as_array().unwrap().is_empty());
+        undo(&drop["batch"]);
+        let gone = Kv::new(h.db.clone(), "gone-exp");
+        assert_eq!((gone.get("x").unwrap(), gone.get("y").unwrap()), (Some(json!(1)), Some(json!([2]))));
+        let _ = std::fs::remove_file(p);
+    }
+
     #[tokio::test]
     async fn experiments_and_assets_routes() {
         let (h, p) = host("assets");
-        let r = web::router(h, &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
+        let r = router(h, &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
         let (st, _, b) = call(&r, "GET", "/experiments", None, None).await;
         assert_eq!(st, StatusCode::OK);
         let l = js(&b);
@@ -514,14 +596,14 @@ mod tests {
         }
         let zw = inst("ZWERK", Lang::De);
         assert!(Source::from_env(&EXPERIMENTS, &dev_env("ZWERK")).is_dev(), "ZWERK_MODLAB_DIR selects the dev dir");
-        let r = web::router(h.clone(), &zw, Source::from_env(&EXPERIMENTS, &dev_env("ZWERK")));
+        let r = router(h.clone(), &zw, Source::from_env(&EXPERIMENTS, &dev_env("ZWERK")));
         let l = js(&call(&r, "GET", "/experiments", None, None).await.2);
         assert_eq!((l["dev"].as_bool(), l["dev_env"].as_str(), l["experiments"].as_array().map(Vec::len)), (Some(true), Some("ZWERK_MODLAB_DIR"), Some(0)));
         assert_eq!(js(&call(&r, "GET", "/x/starter/ping", None, None).await.2)["net"], true, "ZWERK_MODLAB_STARTER_NET=on");
         let (st, _, b) = call(&r, "GET", "/kv/starter/count", None, None).await;
         assert_eq!((st, String::from_utf8(b).unwrap().contains("Experiment starter nicht gefunden")), (StatusCode::NOT_FOUND, true), "the empty dev dir has no starter");
         // the same backend under TriebWerk's prefix reads TW_MODLAB_STARTER_NET, which is not set
-        let tw = web::router(h, &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
+        let tw = router(h, &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
         assert_eq!(js(&call(&tw, "GET", "/x/starter/ping", None, None).await.2)["net"], false);
         unsafe {
             std::env::remove_var("ZWERK_MODLAB_STARTER_NET");

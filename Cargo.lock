@@ -1036,6 +1036,7 @@ dependencies = [
  "ignore",
  "libc",
  "pulldown-cmark",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",
