@@ -100,7 +100,7 @@
     // otherwise land on the root's start folder instead of the linked file
     const a = hashArgs();
     if (S.detail || $('#detail').classList.contains('open')) hideDetail();   // the record's entry stays: Back returns to it
-    S.review = true; S.page = 'files'; S.start = false; S.hist = false; S.doc = null; renderSide();
+    S.review = true; S.page = 'files'; S.start = false; S.doc = null; renderSide();
     css();
     pageTitle('files'); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
     const v = $('#view'); v.innerHTML = ''; v.append(waitBox());

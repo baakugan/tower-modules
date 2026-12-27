@@ -118,7 +118,7 @@
     if (st.onUndone) document.removeEventListener('ui:undone', st.onUndone);
     if (st.el && st.el.isConnected) st.el.remove();
   }
-  const onLabPage = () => S.review && S.page === 'lab' && !S.start && !S.hist && !S.doc;
+  const onLabPage = () => S.review && S.page === 'lab' && !S.start && !S.doc;
 
   function openByRow(rowId, image, opts) {
     api('/api/rows/products/' + rowId).then(row => openLab(row, image, opts)).catch(fail);
@@ -1008,7 +1008,7 @@
     if (U) teardown();
     // synchronously a page (the kernel's hashchange reads S right after show() returns)
     if (S.detail || $('#detail').classList.contains('open')) hideDetail();   // like showQueue: before S changes; the record's entry stays
-    S.review = true; S.page = 'lab'; S.start = false; S.hist = false; S.doc = null; curAddr = addr; renderSide();
+    S.review = true; S.page = 'lab'; S.start = false; S.doc = null; curAddr = addr; renderSide();
     // address: a lab address stays (a record opened over it keeps its &re=…&row=); any other → push #lab
     if (!/^#lab(&|$)/.test(location.hash)) pageHash(addr);
     else if (!/(^#|&)row=/.test(location.hash) && location.hash !== addr) history.replaceState(history.state, '', addr);

@@ -248,7 +248,7 @@ async function mlGear() {
 
 async function showMail() {
   if (S.detail || $('#detail').classList.contains('open')) hideDetail();
-  S.review = true; S.page = 'mail'; S.start = false; S.hist = false; S.doc = null; renderSide();
+  S.review = true; S.page = 'mail'; S.start = false; S.doc = null; renderSide();
   pageHash('#mail');
   pageTitle('mail'); $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = false; $('#gear').removeAttribute('data-t'); $('#gear').title = mt('gear');
   const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
