@@ -226,7 +226,7 @@ async function mlGear() {
   });
   const prev = document.activeElement;
   const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); prev?.focus?.(); };
-  const kd = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
+  const kd = e => { if (!bg.isConnected) return; if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
   const save = h('button', { class: 'btn primary', onclick: async () => {
     const lines = t => t.value.split('\n').map(s => s.trim()).filter(Boolean);
     const body = { own: lines(own), trusted: lines(tr), identities: ids.map((i, x) => ({ key: i.key, from: fromIn[x].value.trim(), reply_to: replyIn[x].value.trim() || null })) };
@@ -243,7 +243,7 @@ async function mlGear() {
         ui.field(mt('gate.trusted'), tr, mt('gate.trusted_hint'))),
       h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: done }, t('cancel')), save)));
   document.addEventListener('keydown', kd, true);
-  document.body.append(bg); (fromIn[0] || own).focus();
+  document.body.append(bg); wtBind(bg, done); (fromIn[0] || own).focus();
 }
 
 async function showMail() {
