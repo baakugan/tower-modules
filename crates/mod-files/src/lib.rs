@@ -24,8 +24,12 @@
 //! - `GET /search?r&q&mode=name|text` — filename filter (index) or full text (`rg --json`), ≤ 200 hits
 //! - `GET /style.css` — the syntax-theme classes for light and dark, in `@layer modules` (the module's own
 //!   `ui/files.css` is served in `/modules.css`, ADR 0060)
+//! - `GET /bookmarks` · `POST /bookmarks {root, path, title?}` · `DELETE /bookmarks?root&path` ·
+//!   `POST /bookmarks/import` — the page's starred files and folders, a JSON file at `TW_FILES_BOOKMARKS`
+//!   (unset = off); see [`bookmarks`]
 
 pub mod access;
+pub mod bookmarks;
 pub mod index;
 pub mod render;
 
@@ -62,6 +66,8 @@ pub struct Files {
     /// What a bare `#files` opens (`TW_FILES_HOME=key:path`); [`roots_value`] only reports it while it resolves
     /// to a file, so a deleted or blocked home disappears instead of erroring on every page open.
     pub home: Option<(String, String)>,
+    /// The page's bookmarks (`TW_FILES_BOOKMARKS`); off unless set.
+    pub bookmarks: bookmarks::Store,
     indexes: Mutex<HashMap<String, (Instant, Arc<Index>)>>,
 }
 
@@ -71,16 +77,19 @@ impl Files {
             roots,
             writable: parse_writable(writable),
             home: parse_home(home),
+            bookmarks: bookmarks::Store::new(None),
             indexes: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn from_env() -> Self {
-        Self::new(
+        let mut f = Self::new(
             access::parse_roots(&std::env::var("TW_FILES_ROOTS").unwrap_or_default()),
             &std::env::var("TW_FILES_WRITABLE").unwrap_or_default(),
             &std::env::var("TW_FILES_HOME").unwrap_or_default(),
-        )
+        );
+        f.bookmarks = bookmarks::Store::from_env();
+        f
     }
 
     pub fn root(&self, key: &str) -> Result<&Root, NotFound> {
@@ -103,6 +112,11 @@ impl Files {
         self.indexes.lock().unwrap().insert(root.key.clone(), (Instant::now(), i.clone()));
         i
     }
+}
+
+/// Is the root with this key an Obsidian vault? (Open in Obsidian, the bookmarks import.)
+pub fn obsidian_root(key: &str) -> bool {
+    key == "vault"
 }
 
 fn mtime(m: &std::fs::Metadata) -> Option<u64> {
@@ -225,7 +239,7 @@ pub fn roots_value(f: &Files) -> Value {
         "roots": f.roots.iter().map(|r| json!({
             "key": r.key,
             "label": r.canon.to_string_lossy().replace("/home/julian", "~"),
-            "obsidian": r.key == "vault",
+            "obsidian": obsidian_root(&r.key),
             "writable": f.is_writable(&r.key),
             "abs": r.canon.to_string_lossy(),
         })).collect::<Vec<_>>(),
@@ -362,7 +376,7 @@ pub fn file(f: &Files, key: &str, rel: &str) -> Result<Value, NotFound> {
             Some(fm) => Value::Array(fm.into_iter().map(|(k, v)| json!([k, v])).collect()),
             None => Value::Null,
         });
-        set(&mut out, "obsidian", json!(key == "vault"));
+        set(&mut out, "obsidian", json!(obsidian_root(key)));
         return Ok(out);
     }
     if e == "canvas" {
@@ -680,7 +694,7 @@ mod web {
     use axum::extract::{DefaultBodyLimit, Query, State};
     use axum::http::{HeaderValue, StatusCode, header};
     use axum::response::{IntoResponse, Response};
-    use axum::routing::get;
+    use axum::routing::{get, post};
     use axum::{Extension, Json};
     use serde::Deserialize;
     use tower_core::Db;
@@ -704,6 +718,27 @@ mod web {
         text: String,
         base: String,
     }
+
+    /// `POST /bookmarks` body.
+    #[derive(Deserialize)]
+    pub struct BmIn {
+        root: String,
+        path: String,
+        #[serde(default)]
+        title: Option<String>,
+    }
+
+    /// `DELETE /bookmarks` query.
+    #[derive(Deserialize)]
+    pub struct BmQ {
+        #[serde(default)]
+        root: String,
+        #[serde(default)]
+        path: String,
+    }
+
+    /// The bookmark routes' body cap: `{root, path, title}` is a few hundred bytes.
+    const BM_BODY_MAX: usize = 16 * 1024;
 
     /// The routes' state: the roots, and the database the save journals into.
     #[derive(Clone)]
@@ -740,7 +775,35 @@ mod web {
             .route("/raw", get(raw_r))
             .route("/search", get(search_r))
             .route("/style.css", get(css_r))
+            .route("/bookmarks", get(bm_list_r).post(bm_add_r).delete(bm_remove_r).layer(DefaultBodyLimit::max(BM_BODY_MAX)))
+            .route("/bookmarks/import", post(bm_import_r))
             .with_state(App { f, db })
+    }
+
+    /// Bookmark work off the async core: a refusal (or the feature off) is the plain 404, a broken store file a 500.
+    async fn bm(f: Arc<Files>, job: impl FnOnce(&Files) -> Result<Value, bookmarks::BmErr> + Send + 'static) -> Response {
+        let mut r = match tokio::task::spawn_blocking(move || job(&f)).await {
+            Ok(Ok(v)) => Json(v).into_response(),
+            Ok(Err(bookmarks::BmErr::Store(e))) => {
+                tracing::warn!("files bookmarks: {e}");
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "The bookmarks file could not be read or written" }))).into_response()
+            }
+            _ => return nf(),
+        };
+        r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        r
+    }
+    async fn bm_list_r(State(a): St) -> Response {
+        bm(a.f, bookmarks::list).await
+    }
+    async fn bm_add_r(State(a): St, Json(b): Json<BmIn>) -> Response {
+        bm(a.f, move |f| bookmarks::add(f, &b.root, &b.path, b.title.as_deref())).await
+    }
+    async fn bm_remove_r(State(a): St, Query(q): Query<BmQ>) -> Response {
+        bm(a.f, move |f| bookmarks::remove(f, &q.root, &q.path)).await
+    }
+    async fn bm_import_r(State(a): St) -> Response {
+        bm(a.f, bookmarks::import).await
     }
 
     async fn roots_r(State(a): St) -> Response {
@@ -822,7 +885,8 @@ impl Module for FilesModule {
     fn pages(&self) -> &'static [&'static str] {
         &["files"]
     }
-    // no entities, no migrations, no MCP tools (ADR 0024 §4); saves journal into the kernel's undo log (ADR 0062).
+    // no entities, no migrations, no MCP tools (ADR 0024 §4); saves journal into the kernel's undo log (ADR 0062);
+    // bookmarks live in their own JSON file (`TW_FILES_BOOKMARKS`), not in the database.
     #[cfg(feature = "web")]
     fn routes(&self, host: Arc<tower_core::module::Host>) -> Option<axum::Router> {
         Some(web::routes(Arc::new(Files::from_env()), host.db.clone()))
@@ -1264,5 +1328,119 @@ mod tests {
         let bare = Files::new(vec![], "", "vault");
         assert!(bare.writable.is_empty() && bare.home.is_none());
         assert_eq!(roots_value(&bare), json!({ "roots": [], "home": null }));
+    }
+
+    fn bm_keys(v: &Value) -> Vec<String> {
+        v["items"].as_array().unwrap().iter().map(|b| format!("{}:{}", b["root"].as_str().unwrap(), b["path"].as_str().unwrap())).collect()
+    }
+
+    fn bm_item<'a>(v: &'a Value, path: &str) -> &'a Value {
+        v["items"].as_array().unwrap().iter().find(|b| b["path"] == path).unwrap_or_else(|| panic!("{path} not in {v}"))
+    }
+
+    #[test]
+    fn bookmarks_store_round_trip() {
+        use bookmarks::{BmErr, Store};
+        let (d, mut f) = fx();
+        // unset TW_FILES_BOOKMARKS: an empty list, and nothing can be starred or imported
+        assert_eq!(bookmarks::list(&f).unwrap(), json!({ "enabled": false, "items": [] }));
+        assert_eq!(bookmarks::add(&f, "vault", "index.md", None).unwrap_err(), BmErr::NotFound);
+        assert_eq!(bookmarks::remove(&f, "vault", "index.md").unwrap_err(), BmErr::NotFound);
+        assert_eq!(bookmarks::import(&f).unwrap()["added"], 0);
+
+        let path = d.path().join("bm.json");
+        f.bookmarks = Store::new(Some(path.clone()));
+        assert_eq!(bookmarks::list(&f).unwrap(), json!({ "enabled": true, "items": [] }), "no file yet = empty");
+        bookmarks::add(&f, "vault", "index.md", None).unwrap();
+        bookmarks::add(&f, "vault", "/sub/", Some("Sub")).unwrap();
+        bookmarks::add(&f, "hermes", "config.yaml", None).unwrap();
+        let v = bookmarks::add(&f, "vault", "index.md", None).unwrap();
+        assert_eq!(bm_keys(&v), ["vault:index.md", "vault:sub", "hermes:config.yaml"], "starring twice adds nothing");
+        assert_eq!(bm_item(&v, "sub")["dir"], true);
+        assert_eq!(bm_item(&v, "sub")["title"], "Sub");
+        assert_eq!(bm_item(&v, "index.md")["missing"], false);
+        // the resolver decides: blocked, outside, absent and unknown roots are the plain 404 and store nothing
+        for (r, p) in [("vault", ".env"), ("vault", "sub/credentials.md"), ("vault", "../out/secret.txt"),
+                       ("vault", "nope.md"), ("hermes", "auth.json"), ("nope", "index.md")] {
+            assert_eq!(bookmarks::add(&f, r, p, None).unwrap_err(), BmErr::NotFound, "{r}:{p}");
+        }
+
+        let v = bookmarks::remove(&f, "vault", "index.md").unwrap();
+        assert_eq!(bm_keys(&v), ["vault:sub", "hermes:config.yaml"]);
+        assert_eq!(bm_keys(&bookmarks::remove(&f, "vault", "index.md").unwrap()), bm_keys(&v), "removing twice is a no-op");
+
+        // persisted: a fresh state over the same file (a restart) lists the same bookmarks
+        let mut again = Files::new(f.roots.clone(), "", "");
+        again.bookmarks = Store::new(Some(path.clone()));
+        assert_eq!(bookmarks::list(&again).unwrap(), v);
+        let disk: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(disk["items"].as_array().unwrap().len(), 2);
+
+        // a target deleted after starring stays listed, marked missing, and can still be dropped
+        bookmarks::add(&f, "vault", "notes/a.md", None).unwrap();
+        fs::remove_file(d.path().join("v/notes/a.md")).unwrap();
+        assert_eq!(bm_item(&bookmarks::list(&f).unwrap(), "notes/a.md")["missing"], true);
+        assert_eq!(bm_keys(&bookmarks::remove(&f, "vault", "notes/a.md").unwrap()), bm_keys(&v));
+
+        // a corrupt store is an error, never an empty list that the next star would write over
+        fs::write(&path, b"{oops").unwrap();
+        assert!(matches!(bookmarks::list(&f), Err(BmErr::Store(_))));
+        assert!(matches!(bookmarks::add(&f, "vault", "index.md", None), Err(BmErr::Store(_))));
+        assert_eq!(fs::read(&path).unwrap(), b"{oops");
+    }
+
+    #[test]
+    fn bookmarks_import_obsidian() {
+        use bookmarks::Store;
+        let (d, mut f) = fx();
+        let path = d.path().join("bm.json");
+        f.bookmarks = Store::new(Some(path.clone()));
+        // the shape of the vault's real file: files and folders with and without title, a url, groups, a search
+        let obsidian = json!({ "items": [
+            { "type": "file", "ctime": 1781477650757u64, "path": "index.md", "title": "start" },
+            { "type": "folder", "ctime": 1794815920165u64, "path": "sub" },
+            { "type": "url", "ctime": 1788274114930u64, "url": "http://example.invalid/", "title": "TriebWerk" },
+            { "type": "group", "ctime": 1781477621033u64, "title": "CAR", "items": [
+                { "type": "file", "ctime": 1781477457508u64, "path": "notes/a.md" },
+                { "type": "file", "ctime": 1781476000972u64, "path": "stale/gone.md" },
+            ] },
+            { "type": "search", "ctime": 1781476000000u64, "query": "lamp" },
+            { "type": "file", "ctime": 1781477000000u64, "path": "sub/credentials.md", "title": "creds" },
+            { "type": "file", "ctime": 1781000000000u64, "path": "_daily/todo-list.md", "title": "todo" },
+        ] });
+        let file = d.path().join("v/.obsidian/bookmarks.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let raw = serde_json::to_vec(&obsidian).unwrap();
+        fs::write(&file, &raw).unwrap();
+        // starred here before the import, later than Obsidian did and without a title
+        fs::write(&path, br#"{"items":[{"root":"vault","path":"_daily/todo-list.md","dir":false,"added":9999999999}]}"#).unwrap();
+
+        let v = bookmarks::import(&f).unwrap();
+        assert_eq!(v["added"], 5, "{v}");
+        assert_eq!(v["skipped"], 2, "url + search: {v}");
+        assert_eq!(bm_keys(&v), ["vault:_daily/todo-list.md", "vault:index.md", "vault:sub", "vault:notes/a.md",
+                                 "vault:stale/gone.md", "vault:sub/credentials.md"]);
+        let todo = bm_item(&v, "_daily/todo-list.md");
+        assert_eq!((todo["added"].as_u64(), todo["title"].as_str()), (Some(1781000000), Some("todo")), "merge keeps the earlier added: {todo}");
+        assert_eq!(bm_item(&v, "index.md")["title"], "start");
+        assert_eq!(bm_item(&v, "sub")["dir"], true);
+        assert_eq!(bm_item(&v, "notes/a.md")["missing"], false);
+        // gone, and blocked by the resolver: imported but marked missing (never opened)
+        assert_eq!(bm_item(&v, "stale/gone.md")["missing"], true);
+        assert_eq!(bm_item(&v, "sub/credentials.md")["missing"], true);
+
+        // re-runnable: nothing new, nothing changed; Obsidian's own file is never written
+        let again = bookmarks::import(&f).unwrap();
+        assert_eq!(again["added"], 0);
+        assert_eq!(again["items"], v["items"]);
+        assert_eq!(fs::read(&file).unwrap(), raw);
+
+        // a bookmark added in Obsidian later comes in on the next import, appended
+        let mut more = obsidian.clone();
+        more["items"].as_array_mut().unwrap().push(json!({ "type": "file", "ctime": 1795000000000u64, "path": "main.rs" }));
+        fs::write(&file, serde_json::to_vec(&more).unwrap()).unwrap();
+        let v = bookmarks::import(&f).unwrap();
+        assert_eq!(v["added"], 1);
+        assert_eq!(bm_keys(&v).last().unwrap(), "vault:main.rs");
     }
 }

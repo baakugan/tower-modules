@@ -38,11 +38,14 @@
     l: 0,               // current line anchor (content search hit)
     seq: 0,             // request sequence for the viewer (drop stale answers)
     sort: 'newest',     // tree/folder sort preference (localStorage)
-    list: null, main: null, search: null, mode: 'name', modeBox: null, rootSel: null,
+    bm: null,           // /bookmarks payload {enabled, items:[{root,path,title,dir,added,missing}]}; null/!enabled = no stars
+    bmOpen: null,       // Bookmarks section expanded? (localStorage; null = open while it has entries)
+    list: null, main: null, search: null, mode: 'name', modeBox: null, rootSel: null, bmBox: null,
   };
   const EDITABLE = new Set(['markdown', 'code', 'text', 'csv', 'canvas']);   // /source answers for exactly these /file kinds
   const SORTS = [['newest', 'Newest first'], ['name', 'Name A–Z'], ['modified', 'Modified'], ['size', 'Size']];
   const SORT_KEY = 'ui-files-sort';
+  const BM_KEY = 'ui-files-bm-open';
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
   const q = (o) => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v ?? '')}`).join('&');
   const enc = s => encodeURIComponent(s).replace(/%2F/g, '/');
@@ -105,7 +108,10 @@
     pageTitle('files'); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
     const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
     F.edit = null; F.file = null; F.folder = null; F.info = null;   // a page (re)show replaces the pane
-    if (!F.roots) { const rv = await get('roots', {}); F.roots = rv?.roots || []; F.home = rv?.home || null; }
+    const [rv, bm] = await Promise.all([F.roots ? null : get('roots', {}), get('bookmarks', {})]);
+    if (!F.roots) { F.roots = rv?.roots || []; F.home = rv?.home || null; }
+    F.bm = bm;
+    if (F.bmOpen === null) { const o = localStorage.getItem(BM_KEY); F.bmOpen = o === null ? null : o === '1'; }
     v.innerHTML = '';
     if (!F.roots.length) { v.append(h('div', { class: 'fv-note' }, 'No roots configured (TW_FILES_ROOTS).')); return; }
     // a bare #files (nav click, first open, reload of that address) opens the home file, not an empty pane
@@ -141,6 +147,7 @@
     if (!SORTS.some(([value]) => value === F.sort)) F.sort = 'newest';
     sortSel.value = F.sort;
     F.list = h('div', { class: 'fv-list', tabindex: '0', role: 'tree', 'aria-label': 'Folders and files', onkeydown: treeKeys });
+    F.bmBox = h('div', { class: 'fv-bms', hidden: true, 'aria-label': 'Bookmarks' });
     F.main = h('div', { class: 'fv-main' });
     v.append(h('div', { class: 'fv' },
       h('div', { class: 'fv-tree' },
@@ -148,8 +155,99 @@
           h('div', { class: 'fv-rootrow' }, sel, homeBtn, refreshBtn),
           F.search,
           h('div', { class: 'fv-toolrow' }, modeBtn, sortSel)),
+        F.bmBox,
         F.list),
       F.main));
+    renderBookmarks();
+  }
+
+  // ── bookmarks (TW_FILES_BOOKMARKS; off = no section, no stars) ─────────────────────────────────
+  const bmOn = () => !!F.bm?.enabled;
+  const isBm = (r, p) => !!F.bm?.items?.some(b => b.root === r && b.path === p);
+
+  /** The Bookmarks section above the tree: starred files and folders of every root, in the order they were
+   *  added (Obsidian's order for imported ones). A click opens the target like a wiki-link (the hashchange
+   *  listener switches root and expands the ancestors); a missing target is dimmed and only offers ✕. */
+  function renderBookmarks() {
+    if (!F.bmBox) return;
+    if (!bmOn()) { F.bmBox.hidden = true; F.bmBox.replaceChildren(); return; }
+    const items = F.bm.items || [];
+    const open = F.bmOpen ?? items.length > 0;
+    const head = h('div', { class: 'fv-bmhead' },
+      h('button', {
+        type: 'button', class: 'fv-bmtoggle', 'aria-expanded': open ? 'true' : 'false',
+        title: open ? 'Collapse the bookmarks' : 'Expand the bookmarks',
+        onclick: () => { F.bmOpen = !open; localStorage.setItem(BM_KEY, F.bmOpen ? '1' : '0'); renderBookmarks(); },
+      }, h('span', { class: 'fv-twisty' }, open ? '▾' : '▸'), h('span', {}, 'Bookmarks'), h('span', { class: 'fv-bmcount' }, String(items.length))),
+      F.roots.some(r => r.obsidian) ? h('button', {
+        type: 'button', class: 'btn sm', onclick: importBm,
+        title: "Import Obsidian's file and folder bookmarks (.obsidian/bookmarks.json) — run it again any time, nothing is added twice",
+      }, 'Import') : null);
+    const rows = !open ? [] : items.length ? items.map(bmRow) : [h('div', { class: 'fv-empty' }, 'Star a file or folder (☆) to pin it here.')];
+    F.bmBox.hidden = false;
+    F.bmBox.replaceChildren(head, ...rows);
+  }
+
+  function bmRow(b) {
+    const name = b.title || b.path.slice(b.path.lastIndexOf('/') + 1) || b.root;
+    const where = `${b.root}:${b.path}`;
+    return h('div', {
+      class: `fv-row fv-bm${b.missing ? ' fv-missing' : ''}`,
+      'data-q': b.missing ? null : qPath(b.path, 0, { dir: b.dir, name: b.path.slice(b.path.lastIndexOf('/') + 1) }, b.root),
+      title: b.missing ? `${where} · missing — gone, renamed or not viewable here` : `${where}${b.dir ? ' · folder' : ''}`,
+      onclick: b.missing ? null : () => { location.hash = addr(b.root, b.path); },
+    },
+      h('span', { class: 'fv-badge' }, b.dir ? 'DIR' : badgeFor(b.path)),
+      h('span', { class: 'nm' }, name),
+      F.roots.length > 1 ? h('span', { class: 'fv-bmroot' }, b.root) : null,
+      h('button', {
+        type: 'button', class: 'fv-bmx', title: 'Remove this bookmark', 'aria-label': `Remove the bookmark ${name}`,
+        onclick: ev => { ev.stopPropagation(); setBm(b.root, b.path, false); },
+      }, '✕'));
+  }
+
+  /** A star toggle for root `r`, path `p` — on tree rows (shown on hover, always once starred) and in the file and
+   *  folder heads (`lbl` adds the word). Its click is its own: it never also opens the row. */
+  function starBtn(r, p, cls, lbl) {
+    const b = h('button', {
+      type: 'button', class: `fv-star${cls ? ' ' + cls : ''}`, 'data-sr': r, 'data-sp': p, 'data-lbl': lbl ? '1' : null,
+      onclick: ev => { ev.preventDefault(); ev.stopPropagation(); setBm(r, p, !isBm(r, p)); },
+      ondblclick: ev => ev.stopPropagation(),
+    });
+    paintStar(b);
+    return b;
+  }
+
+  function paintStar(b) {
+    const on = isBm(b.dataset.sr, b.dataset.sp);
+    b.classList.toggle('on', on);
+    b.textContent = (on ? '★' : '☆') + (b.dataset.lbl ? (on ? ' Bookmarked' : ' Bookmark') : '');
+    b.title = on ? 'Remove from the bookmarks' : 'Bookmark — pin it above the tree';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.setAttribute('aria-label', b.title);
+  }
+
+  function bmRepaint() {
+    renderBookmarks();
+    document.querySelectorAll('.fv .fv-star').forEach(paintStar);
+  }
+
+  async function setBm(r, p, on) {
+    try {
+      F.bm = on ? await api('/api/m/files/bookmarks', { body: { root: r, path: p } })
+        : await api(`/api/m/files/bookmarks?${q({ root: r, path: p })}`, { method: 'DELETE' });
+    } catch (e) { toast(e.status === 404 ? 'Not bookmarked — the file is gone or not viewable here' : e.message); return; }
+    bmRepaint();
+  }
+
+  async function importBm(ev) {
+    ev.currentTarget.disabled = true;
+    try {
+      const r = await api('/api/m/files/bookmarks/import', { method: 'POST' });
+      F.bm = { enabled: r.enabled, items: r.items };
+      toast(r.added ? `${r.added} bookmark${r.added === 1 ? '' : 's'} imported from Obsidian` : 'No new bookmarks in Obsidian');
+    } catch (e) { toast(e.message); }
+    bmRepaint();
   }
 
   /** Sort one folder level: directories first, then by the chosen preference (name/number-aware tie break). */
@@ -222,11 +320,11 @@
    *  v0.8.27). The clipboard still gets the absolute path on the Tower (`path:line` for a content hit) — paste it
    *  straight into a terminal; a click on a quickbar slot then binds the page address `#files&r=<root>&p=<path>`,
    *  so the slot (or its 1–8 key) reopens that file or folder. Root without `abs` → no payload. */
-  function qPath(rel, line, ent) {
-    const abs = F.roots.find(r => r.key === F.root)?.abs; if (!abs) return null;
-    const name = rel.slice(rel.lastIndexOf('/') + 1) || F.root;
+  function qPath(rel, line, ent, root = F.root) {
+    const abs = F.roots.find(r => r.key === root)?.abs; if (!abs) return null;
+    const name = rel.slice(rel.lastIndexOf('/') + 1) || root;
     const full = rel ? `${abs}/${rel}` : abs;
-    return qPay({ k: 'link', href: addr(F.root, rel, '', line), t: name, i: qIcon(name, ent), tok: `${full}${line ? ':' + line : ''}` });
+    return qPay({ k: 'link', href: addr(root, rel, '', line), t: name, i: qIcon(name, ent), tok: `${full}${line ? ':' + line : ''}` });
   }
 
   function renderTree() {
@@ -248,7 +346,8 @@
         ondblclick: e.dir ? ev => { ev.preventDefault(); location.hash = addr(F.root, e.path); } : null,
       }, h('span', { class: 'fv-twisty' }, e.dir ? (isOpen ? '▾' : '▸') : ''),
         h('span', { class: 'fv-badge' }, entryBadge(e)),
-        h('span', { class: 'nm' }, e.name)));
+        h('span', { class: 'nm' }, e.name),
+        bmOn() ? starBtn(F.root, e.path) : null));
     }
     F.list.replaceChildren(frag);
     F.list.querySelector('.fv-row.sel')?.scrollIntoView({ block: 'nearest' });
@@ -447,6 +546,7 @@
       pathCrumb(r, dir, false),
       h('span', { class: 'meta' }, counts.join(' · ')),
       h('button', { type: 'button', class: 'btn sm', title: 'Reload this folder', onclick: () => showFolder(F.root, F.folder, true) }, '↻'),
+      bmOn() && dir ? starBtn(r, dir, 'btn sm', true) : null,
       root ? h('button', { type: 'button', class: 'btn sm', title: 'Copy the absolute folder path', onclick: () => copyToClipboard(abs, 'Path copied') }, 'Copy path') : null);
     let content;
     if (!entries.length) {
@@ -695,6 +795,7 @@
       metaEl,
       h('button', { type: 'button', class: 'btn sm', title: 'Reload this file from disk', 'aria-label': 'Reload file', onclick: () => reloadFile() }, '↻'),
       root?.writable && EDITABLE.has(f.kind) ? h('button', { type: 'button', class: 'btn sm primary', title: 'Edit the source here; ⌘S / Ctrl+S, Shift+Enter or ⌘Enter writes it back (ADR 0039)', onclick: () => startEdit() }, 'Edit') : null,
+      bmOn() ? starBtn(r, f.path, 'btn sm', true) : null,
       root?.obsidian ? h('a', { class: 'btn sm', href: `obsidian://open?vault=cmd-center&file=${encodeURIComponent(f.path.replace(/\.(md|canvas)$/, ''))}`, title: 'Open the file in Obsidian (edit it there)' }, 'Open in Obsidian') : null,
       ['markdown', 'code', 'text', 'csv', 'image', 'pdf', 'canvas'].includes(f.kind) ? h('a', { class: 'btn sm', href: f.raw, target: '_blank', rel: 'noopener', title: 'Open the file itself in a new tab' }, 'Open raw') : null,
       h('button', { type: 'button', class: 'btn sm', title: 'Copy the absolute path on the Tower', onclick: () => copyToClipboard(f.abs, 'Path copied') }, 'Copy path'));
