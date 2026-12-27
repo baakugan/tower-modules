@@ -23,6 +23,29 @@
 .fv-badge { flex: none; display: inline-block; min-width: 27px; padding: 1px var(--s4); box-sizing: border-box; text-align: center; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.35; letter-spacing: var(--caps-track-tight); color: var(--muted); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); text-transform: uppercase; }
 .fv-row.sel .fv-badge { color: var(--ink-2); border-color: var(--line-strong); }
 .fv-more, .fv-empty { padding: var(--s4) var(--s12); padding-left: calc(var(--s12) + var(--fv-depth, 0) * var(--s14)); color: var(--muted); font-size: var(--fs-xs); }
+/* star toggle on tree rows: shown on hover (always on touch), always once starred; its click is its own. The right
+   margin keeps it (and the bookmark ✕) out of an overlay scrollbar's hit strip (WebKit/macOS: ~21 px), which
+   would otherwise swallow the click. */
+.fv-row .fv-star { flex: none; margin-left: auto; margin-right: var(--s16); padding: 0 var(--s2); border: 0; background: none; font: inherit; line-height: 1; color: var(--muted); cursor: pointer; visibility: hidden; }
+.fv-row:hover .fv-star, .fv-row .fv-star.on, .fv-row .fv-star:focus-visible { visibility: visible; }
+.fv-row .fv-star:hover { color: var(--ink); }
+.fv-row .fv-star.on { color: var(--accent); }
+@media (hover: none) { .fv-row .fv-star { visibility: visible; } }
+/* Bookmarks section between the tools and the tree: a collapsible list of starred files and folders */
+.fv-bms { flex: none; max-height: 35vh; overflow: auto; padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
+.fv-bmhead { display: flex; align-items: center; gap: var(--s6); padding: 0 var(--s24) 0 0; }
+.fv-bmtoggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s6); padding: var(--s2) var(--s8); border: 0; background: none; font: inherit; font-size: var(--fs-xs); font-weight: 600; letter-spacing: var(--caps-track); text-transform: uppercase; color: var(--muted); cursor: pointer; text-align: left; }
+.fv-bmtoggle:hover { color: var(--ink); }
+.fv-bmtoggle .fv-twisty { width: 12px; flex: none; font-size: var(--fs-2xs); text-align: center; }
+.fv-bmcount { font-family: var(--font-mono); font-weight: 400; }
+.fv-bm .fv-bmroot { flex: none; margin-left: auto; color: var(--faint); font-family: var(--font-mono); font-size: var(--fs-2xs); }
+.fv-bm .fv-bmx { flex: none; margin-right: var(--s16); padding: 0 var(--s2); border: 0; background: none; font: inherit; line-height: 1; color: var(--muted); cursor: pointer; visibility: hidden; }
+.fv-bm .nm + .fv-bmx { margin-left: auto; }   /* one root: no root label pushes the ✕ right */
+.fv-bm:hover .fv-bmx, .fv-bm .fv-bmx:focus-visible, .fv-bm.fv-missing .fv-bmx { visibility: visible; }
+.fv-bm .fv-bmx:hover { color: var(--bad); }
+.fv-bm.fv-missing { cursor: default; }
+.fv-bm.fv-missing .fv-badge, .fv-bm.fv-missing .nm, .fv-bm.fv-missing .fv-bmroot { opacity: .5; }
+@media (hover: none) { .fv-bm .fv-bmx { visibility: visible; } }
 .fv-hit { padding: var(--s6) var(--s10); cursor: pointer; font-size: var(--fs-sm); border-bottom: 1px solid var(--line); }
 .fv-hit:hover, .fv-hit.sel { background: var(--well); }
 .fv-hit.sel { background: var(--selected); }
