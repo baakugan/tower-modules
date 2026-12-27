@@ -109,6 +109,26 @@
 .fv-imgwrap { overflow: auto; max-height: calc(100vh - 230px); padding: var(--s12); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .fv-img { display: block; height: auto; max-width: none; max-height: none; margin: 0 auto; background: repeating-conic-gradient(var(--well) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 
+/* canvas view (Obsidian .canvas): a pan/zoom stage filling the pane — groups behind cards, one SVG layer for
+   edges, corner bar with Fit / 1:1 / ±. Node colour arrives as --cv-col (Obsidian palette 1–6). */
+.fv-croot { height: 100%; display: flex; flex-direction: column; }
+.fv-croot .fv-body { flex: 1; min-height: 0; padding: 0; }
+.fv-canvasview { height: 100%; display: flex; flex-direction: column; }
+.fv-canvaswrap { flex: 1; position: relative; overflow: hidden; cursor: grab; }
+.fv-canvaswrap.panning { cursor: grabbing; }
+.fv-canvas-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.fv-canvas-edges { position: absolute; left: 0; top: 0; overflow: visible; }
+.fv-cv-node { position: absolute; }
+.fv-cv-card { width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; padding: var(--s10) var(--s12); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-sm); line-height: 1.5; }
+.fv-cv-card[style*="--cv-col"] { border-color: var(--cv-col); background: color-mix(in srgb, var(--cv-col) 7%, var(--surface)); }
+.fv-cv-card .fv-md { max-width: none; margin: 0; font-size: inherit; line-height: inherit; }
+.fv-cv-card .fv-md > :first-child { margin-top: 0; } .fv-cv-card .fv-md > :last-child { margin-bottom: 0; }
+.fv-cv-group { width: 100%; height: 100%; box-sizing: border-box; border: 1px solid var(--cv-col, var(--line-strong)); border-radius: var(--radius); background: color-mix(in srgb, var(--cv-col, var(--muted)) 6%, transparent); }
+.fv-cv-glabel { position: absolute; top: var(--s4); left: var(--s8); font-size: var(--fs-xs); font-weight: 600; color: var(--cv-col, var(--ink-2)); }
+.fv-cv-edge { stroke: var(--cv-col, var(--line-strong)); stroke-width: 1.5; fill: none; }
+.fv-cv-elabel { font-size: var(--fs-xs); fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.fv-cv-bar { position: absolute; right: var(--s12); bottom: var(--s12); z-index: 3; display: flex; align-items: center; gap: var(--s4); padding: var(--s4); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+
 /* binary/too-large preview (kit panel + table), PDF panel */
 .fv-panelwrap { max-width: 900px; }
 .fv-pdf { max-width: 520px; }

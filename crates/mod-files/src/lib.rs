@@ -14,7 +14,7 @@
 //! - `GET /roots` — `{roots: [{key, label, obsidian, writable, abs}], home: {r, p} | null}`
 //! - `GET /tree?r&p` — one folder level: dirs first, each group newest first (created, mtime as fallback);
 //!   `ignored` = matched by .gitignore (shown dimmed)
-//! - `GET /file?r&p` — `{kind: markdown|csv|code|text|image|pdf|binary|too_large, html?, frontmatter?, size, mtime, …}`
+//! - `GET /file?r&p` — `{kind: markdown|csv|code|text|image|pdf|canvas|binary|too_large, html?, frontmatter?, canvas?, size, mtime, …}`
 //! - `GET /source?r&p` — `{text, sha, eol}` for the editor: text kinds on a writable root, else 404
 //! - `PUT /file?r&p` — `{text, base}` rewrites one **existing** text file, and only while its bytes still hash
 //!   to `base` (else 409 `{error:"changed", sha, mtime}`). Atomic (temp file in the same dir + rename), original
@@ -362,6 +362,25 @@ pub fn file(f: &Files, key: &str, rel: &str) -> Result<Value, NotFound> {
         });
         set(&mut out, "obsidian", json!(key == "vault"));
         return Ok(out);
+    }
+    if e == "canvas" {
+        // Obsidian canvas: JSON of positioned nodes and edges. Text nodes are markdown — rendered here like
+        // notes (wiki-links resolve against this root). Invalid JSON falls through to the text branch below.
+        if let Ok(mut cv) = serde_json::from_str::<Value>(text) {
+            if let Some(nodes) = cv.get_mut("nodes").and_then(Value::as_array_mut) {
+                let idx = f.index(root);
+                for n in nodes.iter_mut() {
+                    if n.get("type").and_then(Value::as_str) == Some("text") {
+                        if let Some(t) = n.get("text").and_then(Value::as_str) {
+                            n["html"] = json!(render::markdown(t, root, &idx, &rel).html);
+                        }
+                    }
+                }
+            }
+            set(&mut out, "kind", json!("canvas"));
+            set(&mut out, "canvas", cv);
+            return Ok(out);
+        }
     }
     let first = text.lines().next().unwrap_or("");
     let kind = if render::knows(&name, first) { "code" } else { "text" };
@@ -788,6 +807,8 @@ mod tests {
         symlink(d.path().join("v/notes/a.md"), d.path().join("v/alias.md")).unwrap();
         w("v/crlf.txt", b"one\r\ntwo\r\n");
         w("v/exec.sh", b"echo hi\n");
+        w("v/map.canvas", b"{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"# T\\n[[note]]\",\"x\":0,\"y\":0,\"width\":100,\"height\":50},{\"id\":\"g\",\"type\":\"group\",\"label\":\"G\",\"x\":0,\"y\":0,\"width\":200,\"height\":100,\"color\":\"4\"}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"g\",\"fromSide\":\"bottom\",\"toSide\":\"top\",\"label\":\"L\"}]}");
+        w("v/bad.canvas", b"{oops");
         fs::set_permissions(d.path().join("v/exec.sh"), fs::Permissions::from_mode(0o754)).unwrap();
         let spec = format!("vault={},hermes={}", d.path().join("v").display(), d.path().join("h").display());
         // `TW_FILES_WRITABLE=vault` — hermes stays read-only; the home is the live default file
@@ -868,6 +889,20 @@ mod tests {
             assert_eq!(file(&f, r, p).unwrap_err(), NotFound, "{r}:{p}");
             assert_eq!(raw(&f, r, p).unwrap_err(), NotFound, "raw {r}:{p}");
         }
+    }
+
+    #[test]
+    fn file_canvas() {
+        let (_d, f) = fx();
+        let c = file(&f, "vault", "map.canvas").unwrap();
+        assert_eq!(c["kind"], "canvas");
+        let nodes = c["canvas"]["nodes"].as_array().unwrap();
+        let html = nodes[0]["html"].as_str().unwrap();
+        assert!(html.contains("<h1"), "{html}");                      // text node rendered as markdown
+        assert!(html.contains("p=sub/note.md"), "{html}");            // wiki-link resolved through the index
+        assert!(nodes[1].get("html").is_none(), "{nodes:?}");         // group nodes stay untouched
+        // invalid JSON is not a canvas: it falls through to the text branch
+        assert_eq!(file(&f, "vault", "bad.canvas").unwrap()["kind"], "text");
     }
 
     #[test]

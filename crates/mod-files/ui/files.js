@@ -40,7 +40,7 @@
     sort: 'newest',     // tree/folder sort preference (localStorage)
     list: null, main: null, search: null, mode: 'name', modeBox: null, rootSel: null,
   };
-  const EDITABLE = new Set(['markdown', 'code', 'text', 'csv']);   // /source answers for exactly these /file kinds
+  const EDITABLE = new Set(['markdown', 'code', 'text', 'csv', 'canvas']);   // /source answers for exactly these /file kinds
   const SORTS = [['newest', 'Newest first'], ['name', 'Name A–Z'], ['modified', 'Modified'], ['size', 'Size']];
   const SORT_KEY = 'ui-files-sort';
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
@@ -58,6 +58,7 @@
     if (ext === 'md' || ext === 'markdown') return 'MD';
     if (ext === 'csv') return 'CSV';
     if (ext === 'tsv') return 'TSV';
+    if (ext === 'canvas') return 'CANV';
     if (/^(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/.test(ext)) return 'IMG';
     if (ext === 'pdf') return 'PDF';
     return ext.toUpperCase().slice(0, 4);
@@ -553,6 +554,117 @@
     };
   }
 
+  /* ── canvas view (Obsidian .canvas) ─────────────────────────────────────────────────────────── */
+  /* Node colours 1–6 are Obsidian's own canvas palette; edges and groups take them as-is. */
+  const CV_COLORS = { 1: '#e03e3e', 2: '#f5a623', 3: '#fde74c', 4: '#4fb37f', 5: '#27a2e3', 6: '#9b59b6' };
+  const cvNum = (v, d) => (Number.isFinite(+v) ? +v : d);
+
+  /** Anchor point of `n` on `side` (or, when the edge omits it, the side facing `other`). */
+  function cvAnchor(n, side, other) {
+    const cx = n.x + n.w / 2, cy = n.y + n.h / 2;
+    if (!side) {
+      const dx = other.x + other.w / 2 - cx, dy = other.y + other.h / 2 - cy;
+      side = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'bottom' : 'top');
+    }
+    if (side === 'top') return [cx, n.y];
+    if (side === 'bottom') return [cx, n.y + n.h];
+    if (side === 'left') return [n.x, cy];
+    return [n.x + n.w, cy];
+  }
+
+  function cvNode(n, minX, minY) {
+    const col = CV_COLORS[n.color];
+    const style = `left:${n.x - minX}px;top:${n.y - minY}px;width:${n.w}px;height:${n.h}px${col ? `;--cv-col:${col}` : ''}`;
+    if (n.type === 'group') return h('div', { class: 'fv-cv-node', style }, h('div', { class: 'fv-cv-group' }, h('div', { class: 'fv-cv-glabel' }, n.label || '')));
+    if (n.type === 'file') {
+      const p = n.file || '';
+      return h('div', { class: 'fv-cv-node', style }, h('div', { class: 'fv-cv-card' },
+        h('a', { href: addr(F.root, p), title: p }, splitPath(p).name || n.id)));
+    }
+    if (n.type === 'link') {
+      return h('div', { class: 'fv-cv-node', style }, h('div', { class: 'fv-cv-card' },
+        h('a', { href: n.url || '#', target: '_blank', rel: 'noopener' }, n.url || String(n.id))));
+    }
+    // text (markdown rendered server-side into n.html) and anything unknown: a plain card
+    return h('div', { class: 'fv-cv-node', style }, h('div', { class: 'fv-cv-card fv-md', html: n.html || esc(n.label || n.id) }));
+  }
+
+  /** A .canvas as a pan/zoom stage: groups behind cards, one SVG layer for edges (arrowheads + labels),
+   *  drag to pan, wheel to zoom around the pointer, Fit/1:1/± in a corner bar. */
+  function canvasView(f) {
+    const cv = f.canvas || {};
+    const nodes = (Array.isArray(cv.nodes) ? cv.nodes : []).filter(n => n && n.id != null)
+      .map(n => ({ ...n, x: cvNum(n.x, 0), y: cvNum(n.y, 0), w: cvNum(n.width, 400), h: cvNum(n.height, 200) }));
+    const edges = Array.isArray(cv.edges) ? cv.edges : [];
+    const byId = new Map(nodes.map(n => [String(n.id), n]));
+    let minX = 0, minY = 0, maxX = 1, maxY = 1;
+    for (const n of nodes) { minX = Math.min(minX, n.x); minY = Math.min(minY, n.y); maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); }
+    const bw = maxX - minX, bh = maxY - minY;
+    const stage = h('div', { class: 'fv-canvas-stage' });
+    for (const n of [...nodes.filter(x => x.type === 'group'), ...nodes.filter(x => x.type !== 'group')]) stage.append(cvNode(n, minX, minY));
+    // edges as one SVG string: h() has no namespace, and innerHTML on an <svg> parses in the SVG namespace
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'fv-canvas-edges');
+    svg.setAttribute('width', bw); svg.setAttribute('height', bh);
+    svg.setAttribute('aria-hidden', 'true');
+    let s = '<defs><marker id="fv-cv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="context-stroke"/></marker></defs>';
+    for (const e of edges) {
+      const a = byId.get(String(e.fromNode)), b = byId.get(String(e.toNode));
+      if (!a || !b) continue;
+      const [x1, y1] = cvAnchor(a, e.fromSide, b);
+      const [x2, y2] = cvAnchor(b, e.toSide, a);
+      const col = e.color && CV_COLORS[e.color];
+      s += `<line class="fv-cv-edge"${col ? ` style="--cv-col:${col}"` : ''} x1="${x1 - minX}" y1="${y1 - minY}" x2="${x2 - minX}" y2="${y2 - minY}" marker-end="url(#fv-cv-arrow)"/>`;
+      if (e.label) s += `<text class="fv-cv-elabel" x="${(x1 + x2) / 2 - minX}" y="${(y1 + y2) / 2 - minY - 5}" text-anchor="middle">${esc(e.label)}</text>`;
+    }
+    svg.innerHTML = s;
+    stage.prepend(svg);
+    const wrap = h('div', { class: 'fv-canvaswrap', 'aria-label': `Canvas ${f.name}` });
+    wrap.append(stage);
+    let scale = 1, tx = 0, ty = 0;
+    const lbl = h('span', { class: 'fv-zoomlbl' }, '100%');
+    const apply = () => { stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`; lbl.textContent = `${Math.round(scale * 100)}%`; };
+    const fit = () => {
+      const w = wrap.clientWidth, ht = wrap.clientHeight;
+      if (!w || !ht) return;
+      scale = Math.min(w / bw, ht / bh, 1);
+      tx = (w - bw * scale) / 2; ty = (ht - bh * scale) / 2;
+      apply();
+    };
+    const zoomAt = (px, py, k) => {
+      const s2 = Math.max(0.1, Math.min(4, scale * k));
+      k = s2 / scale;
+      tx = px - (px - tx) * k; ty = py - (py - ty) * k; scale = s2;
+      apply();
+    };
+    wrap.addEventListener('wheel', ev => {
+      ev.preventDefault();
+      const r = wrap.getBoundingClientRect();
+      zoomAt(ev.clientX - r.left, ev.clientY - r.top, Math.exp(-ev.deltaY * 0.0015));
+    }, { passive: false });
+    let down = false, moved = false, px = 0, py = 0;
+    wrap.addEventListener('pointerdown', ev => { if (ev.button !== 0) return; down = true; moved = false; px = ev.clientX; py = ev.clientY; });
+    wrap.addEventListener('pointermove', ev => {
+      if (!down) return;
+      if (!moved && Math.hypot(ev.clientX - px, ev.clientY - py) < 3) return;   // a click, not a pan
+      moved = true;
+      wrap.classList.add('panning');
+      tx += ev.clientX - px; ty += ev.clientY - py; px = ev.clientX; py = ev.clientY;
+      apply();
+    });
+    const up = () => { down = false; wrap.classList.remove('panning'); };
+    wrap.addEventListener('pointerup', up);
+    wrap.addEventListener('pointercancel', up);
+    const bar = h('div', { class: 'fv-cv-bar' },
+      h('button', { type: 'button', class: 'btn sm', title: 'Fit the canvas to the pane', onclick: fit }, 'Fit'),
+      h('button', { type: 'button', class: 'btn sm', title: 'Show at 100%', onclick: () => { scale = 1; tx = 0; ty = 0; apply(); } }, '1:1'),
+      h('button', { type: 'button', class: 'btn sm', title: 'Zoom out', 'aria-label': 'Zoom out', onclick: () => zoomAt(wrap.clientWidth / 2, wrap.clientHeight / 2, 1 / 1.25) }, '−'),
+      lbl,
+      h('button', { type: 'button', class: 'btn sm', title: 'Zoom in', 'aria-label': 'Zoom in', onclick: () => zoomAt(wrap.clientWidth / 2, wrap.clientHeight / 2, 1.25) }, '+'));
+    wrap.append(bar);
+    return { body: h('div', { class: 'fv-canvasview' }, wrap), mount: fit };
+  }
+
   function scrollToLine(line) {
     const code = F.main.querySelector('.fv-code .sy-code'); if (!code) return;
     const cs = getComputedStyle(code);
@@ -583,8 +695,8 @@
       metaEl,
       h('button', { type: 'button', class: 'btn sm', title: 'Reload this file from disk', 'aria-label': 'Reload file', onclick: () => reloadFile() }, '↻'),
       root?.writable && EDITABLE.has(f.kind) ? h('button', { type: 'button', class: 'btn sm primary', title: 'Edit the source here; ⌘S / Ctrl+S, Shift+Enter or ⌘Enter writes it back (ADR 0039)', onclick: () => startEdit() }, 'Edit') : null,
-      root?.obsidian ? h('a', { class: 'btn sm', href: `obsidian://open?vault=cmd-center&file=${encodeURIComponent(f.path.replace(/\.md$/, ''))}`, title: 'Open the file in Obsidian (edit it there)' }, 'Open in Obsidian') : null,
-      ['markdown', 'code', 'text', 'csv', 'image', 'pdf'].includes(f.kind) ? h('a', { class: 'btn sm', href: f.raw, target: '_blank', rel: 'noopener', title: 'Open the file itself in a new tab' }, 'Open raw') : null,
+      root?.obsidian ? h('a', { class: 'btn sm', href: `obsidian://open?vault=cmd-center&file=${encodeURIComponent(f.path.replace(/\.(md|canvas)$/, ''))}`, title: 'Open the file in Obsidian (edit it there)' }, 'Open in Obsidian') : null,
+      ['markdown', 'code', 'text', 'csv', 'image', 'pdf', 'canvas'].includes(f.kind) ? h('a', { class: 'btn sm', href: f.raw, target: '_blank', rel: 'noopener', title: 'Open the file itself in a new tab' }, 'Open raw') : null,
       h('button', { type: 'button', class: 'btn sm', title: 'Copy the absolute path on the Tower', onclick: () => copyToClipboard(f.abs, 'Path copied') }, 'Copy path'));
     let body, mount = null;
     switch (f.kind) {
@@ -603,6 +715,11 @@
         body = iv.body; mount = iv.mount;
         break;
       }
+      case 'canvas': {
+        const cv = canvasView(f);
+        body = cv.body; mount = cv.mount;
+        break;
+      }
       case 'pdf':
         body = ui.panel(f.name, null, h('div', { class: 'ui-panel-b' },
           h('div', { class: 'muted' }, `PDF document · ${fmtSize(f.size)}`),
@@ -619,11 +736,12 @@
           h('div', { class: 'fv-note' }, `Binary file — not shown as text (${fmtSize(f.size)}).`),
           hexView(f));
     }
-    const fvBody = h('div', { class: 'fv-body' }, body);
+    const fvBody = h('div', { class: f.kind === 'canvas' ? 'fv-body fv-canvasbody' : 'fv-body' }, body);
     // Double-click on the view enters the source editor (Philip 2026-12-22) — the same door as the Edit
     // button and ⌘E; links and buttons inside the rendered file keep their own clicks.
     if (root?.writable && EDITABLE.has(f.kind)) fvBody.addEventListener('dblclick', ev => { if (!ev.target.closest('a, button')) startEdit(); });
-    viewer(h('div', {}, head, fvBody));
+    const fvRoot = h('div', { class: f.kind === 'canvas' ? 'fv-croot' : null }, head, fvBody);
+    viewer(fvRoot);
     F.main.scrollTop = 0;
     if (mount) mount();
     if (hd) {
