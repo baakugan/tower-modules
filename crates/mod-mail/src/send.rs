@@ -296,7 +296,7 @@ pub(crate) mod tests {
 
     fn setup(z: &MailInstance) -> testutil::TempDb {
         let t = testutil::db();
-        t.db.write(|c| store::add_mails(c, z, &json!([{"id": "m1", "name": "Anna Müller", "to": "anna@example.com", "cc": "c@example.com", "placeholders": {"gutschein": "ZW-1"}}]))).unwrap();
+        t.db.write(|c| store::add_mails(c, z, &json!([{"id": "m1", "name": "Anna Müller", "to": "anna@example.com", "cc": "c@example.com", "placeholders": {"gutschein": "ZW-1"}}]), None)).unwrap();
         t
     }
     fn dg(t: &testutil::TempDb, z: &MailInstance, id: &str) -> BTreeMap<String, String> {
@@ -360,7 +360,7 @@ pub(crate) mod tests {
     fn stop_halts_before_the_next_mail() {
         let z = live();
         let t = setup(&z);
-        t.db.write(|c| store::add_mails(c, &z, &json!([{"id": "m2", "to": "b@example.com", "placeholders": {"gutschein": "2"}}]))).unwrap();
+        t.db.write(|c| store::add_mails(c, &z, &json!([{"id": "m2", "to": "b@example.com", "placeholders": {"gutschein": "2"}}]), None)).unwrap();
         let f = FakeTransport::new();
         let mut d = dg(&t, &z, "m1");
         d.extend(dg(&t, &z, "m2"));
@@ -396,7 +396,7 @@ pub(crate) mod tests {
         let t = setup(&z);
         let f = FakeTransport::new();
         let old = dg(&t, &z, "m1");
-        t.db.write(|c| store::update_row(c, &z, "m1", &json!({"placeholders": {"gutschein": "ZW-2"}}))).unwrap();
+        t.db.write(|c| store::update_row(c, &z, "m1", &json!({"placeholders": {"gutschein": "ZW-2"}}), None)).unwrap();
         assert!(precheck(&t.db, &z, &ids(&["m1"]), &old).unwrap_err().to_string().contains("stale"));
         let r = send_custom(&t.db, &z, &f, &ids(&["m1"]), &old, Duration::ZERO).unwrap();
         assert_eq!(r["results"][0]["error"], "stale confirmation");
@@ -472,7 +472,7 @@ pub(crate) mod tests {
         std::fs::write(&logo, b"PNG").unwrap();
         z.identities[0].logo = Some(logo);
         t.db.write(|c| store::add_mails(c, &z, &json!([{"id": "r1", "to": "a@b.de", "subject": "Re: Frage", "body": "Antwort\n\n{logo}\n\nGruß",
-            "in_reply_to": "<m1@mail.x>", "references": "<m0@mail.x>", "quote_text": "Frage?", "quote_attribution": "Anna schrieb:"}]))).unwrap();
+            "in_reply_to": "<m1@mail.x>", "references": "<m0@mail.x>", "quote_text": "Frage?", "quote_attribution": "Anna schrieb:"}]), None)).unwrap();
         let f = FakeTransport::new();
         send_custom(&t.db, &z, &f, &ids(&["r1"]), &dg(&t, &z, "r1"), Duration::ZERO).unwrap();
         let m = f.sent.lock().unwrap()[0].clone();

@@ -9,12 +9,37 @@
 //! row — cover swaps the cover row's file in place (undoable, old file kept), append adds one.
 
 use anyhow::{Result, anyhow, bail};
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use tower_core::undo::{AuditEntry, TableUndo, UndoHook, keep_if_used};
 use tower_core::{Db, now, write};
 use tower_files::Store;
 
+/// Pseudo-entity of `lab_runs` rows in the undo journal (ADR 0062): delete and mirror are undo steps of the user.
+pub const RUNS_ENTITY: &str = "_lab_runs";
+/// How [`RUNS_ENTITY`] rows are journaled; [`RunsUndo`] puts them back.
+pub static RUNS_UNDO: TableUndo = TableUndo::new(RUNS_ENTITY, "lab_runs", &["run_id"]);
+
+/// The undo hook of [`RUNS_ENTITY`] (registered by `LabModule::undo_hooks`): a deleted run comes back whole; a run the
+/// step made (mirror) goes to the trash like a deleted one — the purge removes its folder later, where a hard delete
+/// would leave the PNG behind and hand the run id to the next run.
+pub struct RunsUndo;
+impl UndoHook for RunsUndo {
+    fn entity(&self) -> &'static str {
+        RUNS_ENTITY
+    }
+    fn revert(&self, tx: &Transaction, batch: i64, actor: &str, e: &AuditEntry) -> Result<bool> {
+        if !e.old.is_null() {
+            return RUNS_UNDO.revert(tx, batch, actor, e);
+        }
+        let before = RUNS_UNDO.snap(tx, &[&e.row_id])?;
+        if tx.execute("UPDATE lab_runs SET deleted_at = ? WHERE run_id = ? AND deleted_at IS NULL", rusqlite::params![now(), e.row_id])? == 0 {
+            return Ok(false); // deleted or purged meanwhile
+        }
+        RUNS_UNDO.record(tx, batch, actor, &[&e.row_id], before)
+    }
+}
 
 /// The tools this module speaks live in the registry ([`crate::tools::TOOLS`], ADR 0026). Re-exported
 /// here so callers and older code keep a `runs::TOOLS` path; `edit` is the same graph as `freisteller`
@@ -202,8 +227,51 @@ pub struct TransformReq {
 /// Run a local edit synchronously and record it as a `done` run (tool column `flip` — a local mirror
 /// value with no registry entry: [`crate::tools`] does not register it), so JPG / PNG /
 /// Übernehmen / Als Cover work on it exactly like on an engine result. Works with the engine off.
-/// Returns the new run_id.
+/// Returns the new run_id; the run is an undo step of `actor` like [`transform_many`]'s.
 pub fn transform(db: &Db, data: &Path, req: &TransformReq, actor: &str) -> Result<i64> {
+    let (ids, _) = transform_many(db, data, std::slice::from_ref(req), actor)?;
+    Ok(ids[0])
+}
+
+/// Several local edits as ONE undo step of `actor` (undo removes every run it made). Every picture is rendered before
+/// anything is written, so a bad request fails before the first row. Returns the run ids and the batch.
+pub fn transform_many(db: &Db, data: &Path, reqs: &[TransformReq], actor: &str) -> Result<(Vec<i64>, Option<i64>)> {
+    let made = reqs.iter().map(|r| render_transform(db, data, r)).collect::<Result<Vec<_>>>()?;
+    db.write(|c| {
+        let tx = c.transaction()?;
+        let batch = write::new_batch(&tx, actor, if made.len() == 1 { "Gespiegelt" } else { "Bilder gespiegelt" })?;
+        let mut ids = Vec::with_capacity(made.len());
+        for m in &made {
+            let ts = now();
+            tx.execute(
+                "INSERT INTO lab_runs (artikel_no, product_id, tool, params_json, source_sha, status, phase, actor, created_at, started_at, finished_at, subject_entity, subject_id) \
+                 VALUES (?, ?, 'flip', ?, ?, 'done', 'fertig', ?, ?, ?, ?, 'products', ?)",
+                rusqlite::params![m.artikel_no, m.product_id, m.params.to_string(), m.source_sha, actor, ts, ts, ts, m.product_id],
+            )?;
+            let id = tx.last_insert_rowid();
+            let p = output_path(data, id);
+            std::fs::create_dir_all(p.parent().unwrap())?;
+            std::fs::write(&p, &m.png)?;
+            tx.execute("UPDATE lab_runs SET output_path = ? WHERE run_id = ?", rusqlite::params![p.display().to_string(), id])?;
+            RUNS_UNDO.record(&tx, batch, actor, &[&id], None)?;
+            ids.push(id);
+        }
+        let batch = keep_if_used(&tx, batch)?;
+        tx.commit()?;
+        Ok((ids, batch))
+    })
+}
+
+/// One local edit, rendered and ready to be stored as a run.
+struct Transformed {
+    artikel_no: i64,
+    product_id: i64,
+    source_sha: String,
+    params: Value,
+    png: Vec<u8>,
+}
+
+fn render_transform(db: &Db, data: &Path, req: &TransformReq) -> Result<Transformed> {
     if !OPS.contains(&req.op.as_str()) {
         bail!("unbekannte Operation '{}' (flip_h, flip_v)", req.op);
     }
@@ -236,22 +304,7 @@ pub fn transform(db: &Db, data: &Path, req: &TransformReq, actor: &str) -> Resul
     let png = png.into_inner();
 
     let params = json!({"op": req.op, "image": req.image, "from_run": req.run_id, "upload_sha": req.upload_sha, "group": req.group});
-    db.write(|c| {
-        let tx = c.transaction()?;
-        let ts = now();
-        tx.execute(
-            "INSERT INTO lab_runs (artikel_no, product_id, tool, params_json, source_sha, status, phase, actor, created_at, started_at, finished_at, subject_entity, subject_id) \
-             VALUES (?, ?, 'flip', ?, ?, 'done', 'fertig', ?, ?, ?, ?, 'products', ?)",
-            rusqlite::params![req.artikel_no, product_id, params.to_string(), source_sha, actor, ts, ts, ts, product_id],
-        )?;
-        let id = tx.last_insert_rowid();
-        let p = output_path(data, id);
-        std::fs::create_dir_all(p.parent().unwrap())?;
-        std::fs::write(&p, &png)?;
-        tx.execute("UPDATE lab_runs SET output_path = ? WHERE run_id = ?", rusqlite::params![p.display().to_string(), id])?;
-        tx.commit()?;
-        Ok(id)
-    })
+    Ok(Transformed { artikel_no: req.artikel_no, product_id, source_sha, params, png })
 }
 
 /// Pixel size + data size of what the cockpit shows. `sha`: a stored file (bytes as stored).
@@ -518,38 +571,42 @@ pub fn cancel_pending(db: &Db, run_id: i64) -> Result<String> {
     })
 }
 
-/// Delete a finished/failed/cancelled run: soft delete (hidden from every list, undoable via `restore_run`).
-/// Queued or running runs must be stopped first. Product images made from it are separate files and stay.
-/// Runs deleted more than 7 days ago are purged here for good (row + output folder).
-pub fn delete_run(db: &Db, data: &Path, run_id: i64) -> Result<()> {
-    let purge: Vec<i64> = db.write(|c| {
-        let status: String = c
-            .query_row(
-                "SELECT status FROM lab_runs WHERE run_id = ? AND deleted_at IS NULL",
-                [run_id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| anyhow!("run {run_id} not found"))?;
-        if matches!(status.as_str(), "pending" | "running") {
-            bail!("Lauf #{run_id} läuft noch — erst stoppen");
+/// Delete finished/failed/cancelled runs as ONE undo step of `actor`: soft delete (hidden from every list; the undo
+/// lists them again, their output folders were kept). Queued or running runs must be stopped first — one of them
+/// refuses the whole call. Product images made from them are separate files and stay. Runs deleted more than 7 days
+/// ago are purged here for good (row + output folder; housekeeping, no part of the step). Returns the batch.
+pub fn delete_runs(db: &Db, data: &Path, run_ids: &[i64], actor: &str) -> Result<Option<i64>> {
+    let (batch, purge) = db.write(|c| {
+        let tx = c.transaction()?;
+        let label = match run_ids {
+            [one] => format!("Lauf #{one} gelöscht"),
+            _ => format!("{} Läufe gelöscht", run_ids.len()),
+        };
+        let batch = write::new_batch(&tx, actor, &label)?;
+        let ts = now();
+        for &run_id in run_ids {
+            let status: String = tx
+                .query_row("SELECT status FROM lab_runs WHERE run_id = ? AND deleted_at IS NULL", [run_id], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| anyhow!("run {run_id} not found"))?;
+            if matches!(status.as_str(), "pending" | "running") {
+                bail!("Lauf #{run_id} läuft noch — erst stoppen");
+            }
+            let before = RUNS_UNDO.snap(&tx, &[&run_id])?;
+            tx.execute("UPDATE lab_runs SET deleted_at = ? WHERE run_id = ?", rusqlite::params![ts, run_id])?;
+            RUNS_UNDO.record(&tx, batch, actor, &[&run_id], before)?;
         }
-        c.execute(
-            "UPDATE lab_runs SET deleted_at = ? WHERE run_id = ?",
-            rusqlite::params![now(), run_id],
-        )?;
         let cutoff = (chrono::Local::now() - chrono::Duration::days(7))
             .format("%Y-%m-%dT%H:%M:%S")
             .to_string();
-        let old: Vec<i64> = c
+        let old: Vec<i64> = tx
             .prepare("SELECT run_id FROM lab_runs WHERE deleted_at IS NOT NULL AND deleted_at < ?")?
             .query_map([&cutoff], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        c.execute(
-            "DELETE FROM lab_runs WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-            [&cutoff],
-        )?;
-        Ok(old)
+        tx.execute("DELETE FROM lab_runs WHERE deleted_at IS NOT NULL AND deleted_at < ?", [&cutoff])?;
+        let batch = keep_if_used(&tx, batch)?;
+        tx.commit()?;
+        Ok((batch, old))
     })?;
     for id in purge {
         let dir = data.join("lab").join("runs").join(id.to_string());
@@ -557,21 +614,7 @@ pub fn delete_run(db: &Db, data: &Path, run_id: i64) -> Result<()> {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
-    Ok(())
-}
-
-/// Undo of `delete_run`: the run is listed again (its output folder was kept).
-pub fn restore_run(db: &Db, run_id: i64) -> Result<()> {
-    db.write(|c| {
-        let n = c.execute(
-            "UPDATE lab_runs SET deleted_at = NULL WHERE run_id = ? AND deleted_at IS NOT NULL",
-            [run_id],
-        )?;
-        if n == 0 {
-            bail!("Lauf #{run_id} ist nicht (mehr) gelöscht");
-        }
-        Ok(())
-    })
+    Ok(batch)
 }
 
 /// Where the worker drops the finished PNG of a run (never inside ComfyUI's output dir, so the
@@ -966,6 +1009,44 @@ mod subject_tests {
             assert!(err.contains("kein Produkt als Gegenstand"), "{what} must hint the download: {err}");
             assert!(!err.contains("Ausgabedatei fehlt"), "{what} must check the subject before the file: {err}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirror and delete (one run or a whole group card) are undo steps of the user (ADR 0062): Cmd+Z
+    /// (`write::undo`, the module's hook registered by `test_init`) puts the run rows back whole.
+    #[test]
+    fn delete_and_mirror_are_undo_steps() {
+        let (db, dir, sha) = setup("undo");
+        // a decodable picture in place of the fixture's bytes, and the one product row the mirror looks up
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(2, 1, |x, _| image::Rgb([x as u8 * 255, 0, 0])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        std::fs::write(Store::new(&dir).original_path(&sha, "png"), png.into_inner()).unwrap();
+        db.write(|c| Ok(c.execute_batch("CREATE TABLE products (id INTEGER PRIMARY KEY, artikel_no INTEGER NOT NULL, deleted_at TEXT); INSERT INTO products (id, artikel_no) VALUES (7, 4711);")?)).unwrap();
+        let live = || -> Vec<i64> {
+            db.read(|c| Ok(c.prepare("SELECT run_id FROM lab_runs WHERE deleted_at IS NULL ORDER BY run_id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)).unwrap()
+        };
+        let undo = |b: i64| db.write(|c| write::undo(c, "alice", b)).unwrap();
+        let req = |op: &str| TransformReq { artikel_no: 4711, op: op.into(), upload_sha: Some(sha.clone()), ..Default::default() };
+
+        let (ids, mirrored) = transform_many(&db, &dir, &[req("flip_h"), req("flip_v")], "alice").unwrap();
+        assert_eq!(live(), ids);
+        // a group card goes in one call, one step
+        let gone = delete_runs(&db, &dir, &ids, "alice").unwrap().expect("a batch");
+        assert!(live().is_empty());
+        let touched = undo(gone);
+        assert_eq!(touched, ids.iter().map(|&i| (RUNS_ENTITY.to_string(), i)).rev().collect::<Vec<_>>());
+        assert_eq!(live(), ids);
+        // a running run refuses the whole call: nothing is deleted, no step is left
+        db.write(|c| Ok(c.execute("UPDATE lab_runs SET status = 'running' WHERE run_id = ?", [ids[1]])?)).unwrap();
+        assert!(delete_runs(&db, &dir, &ids, "alice").is_err());
+        assert_eq!(live(), ids);
+        db.write(|c| Ok(c.execute("UPDATE lab_runs SET status = 'done' WHERE run_id = ?", [ids[1]])?)).unwrap();
+        // undoing the mirror trashes the runs it made (one deleted meanwhile stays deleted); the purge takes their folders
+        delete_runs(&db, &dir, &ids[..1], "alice").unwrap().unwrap();
+        undo(mirrored.expect("a batch"));
+        assert!(live().is_empty());
+        let rows: i64 = db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM lab_runs", [], |r| r.get(0))?)).unwrap();
+        assert_eq!(rows, 2, "soft-deleted, not dropped: the run ids are not handed out again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

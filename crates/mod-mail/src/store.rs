@@ -6,13 +6,14 @@ use crate::render::{self, MAX_BODY, MAX_SUBJECT, MissingPlaceholder, Rendered, R
 use crate::{Lang, MailInstance};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 use tower_core::now;
+use tower_core::undo::{self, TableUndo};
 
 pub const KIND_CUSTOM: &str = "custom";
 pub const STATES: &[&str] = &["ready", "sent", "error"];
@@ -23,6 +24,25 @@ pub const MAX_ATTACH_BYTES: u64 = 10 * 1024 * 1024;
 pub const DEFAULT_TEMPLATE: &str = "default";
 /// A run lock older than this reads as stale (a crashed run must not block forever).
 pub const LOCK_STALE_S: i64 = 20 * 60;
+
+// ── undo (ADR 0062): what a user changes from the page is an undo step of theirs ──────────────────
+/// Settings rows (the gear's lists and identities), keyed by `key`.
+pub static SETTING_UNDO: TableUndo = TableUndo::new("_mail_setting", "mail_setting", &["key"]);
+/// Custom queue rows: import, remove, re-arm, block, update. A removed row comes back whole.
+pub static QUEUE_UNDO: TableUndo = TableUndo::new("_mail_queue", "mail_queue", &["id"]);
+/// Templates (custom and follow-up): undo puts the previous text back, or drops a template the step created.
+pub static TEMPLATE_UNDO: TableUndo = TableUndo::new("_mail_template", "mail_template", &["kind", "name"]);
+
+/// Run `f` as one undo step of `actor` on row `key` of `t`, in one transaction: the row is snapped before and
+/// journaled after. Returns `f`'s result and the batch (None when the row did not change).
+pub fn undoable<T>(c: &mut Connection, t: &TableUndo, actor: &str, label: &str, key: &[&dyn ToSql], f: impl FnOnce(&Connection) -> Result<T>) -> Result<(T, Option<i64>)> {
+    let tx = c.transaction()?;
+    let before = t.snap(&tx, key)?;
+    let out = f(&tx)?;
+    let batch = t.step(&tx, actor, label, key, before, false)?;
+    tx.commit()?;
+    Ok((out, batch))
+}
 
 static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._:-]{1,80}$").unwrap());
 static TPL_NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._-]{1,80}$").unwrap());
@@ -532,10 +552,15 @@ pub fn render_digest(c: &Connection, inst: &MailInstance, m: &QueueRow) -> Resul
 }
 
 /// Import a payload into the queue. NEVER sends. Re-import of an id updates a `ready`/`error` row (re-validated);
-/// a `sent` row is never overwritten. Runs in one transaction.
-pub fn add_mails(c: &mut Connection, inst: &MailInstance, payload: &Value) -> Result<Value> {
+/// a `sent` row is never overwritten. Runs in one transaction. With `actor` (the page) every touched row is journaled
+/// into one undo step of theirs, answered as `batch`; without (MCP, automation) nothing is journaled.
+pub fn add_mails(c: &mut Connection, inst: &MailInstance, payload: &Value, actor: Option<&str>) -> Result<Value> {
     let (rows, invalid) = import_payload(inst, payload, None);
     let tx = c.transaction()?;
+    let journal = match actor {
+        Some(a) => Some((tower_core::write::new_batch(&tx, a, "import mails")?, a)),
+        None => None,
+    };
     let (mut imported, mut updated, mut skipped) = (0, 0, 0);
     let mut results = vec![];
     for p in rows {
@@ -569,6 +594,10 @@ pub fn add_mails(c: &mut Connection, inst: &MailInstance, payload: &Value) -> Re
             (!r.reply.is_empty()).then(|| serde_json::to_string(&r.reply).unwrap()),
         );
         let errs_js = serde_json::to_string(&errs)?;
+        let before = match journal {
+            Some(_) => QUEUE_UNDO.snap(&tx, &[&r.id])?,
+            None => None,
+        };
         if exists.is_some() {
             tx.execute(
                 "UPDATE mail_queue SET to_email=?2, cc=?3, bcc=?4, name=?5, subject=?6, body=?7, template=?8, placeholders=?9, ref=?10,
@@ -586,14 +615,26 @@ pub fn add_mails(c: &mut Connection, inst: &MailInstance, payload: &Value) -> Re
             imported += 1;
             results.push(json!({"id": r.id, "state": state, "errors": errs}));
         }
+        if let Some((b, a)) = journal {
+            QUEUE_UNDO.record(&tx, b, a, &[&r.id], before)?;
+        }
     }
     let st = stats(&tx)?;
+    let batch = match journal {
+        Some((b, _)) => undo::keep_if_used(&tx, b)?,
+        None => None,
+    };
     tx.commit()?;
-    Ok(json!({"imported": imported, "updated": updated, "skipped_duplicates": skipped, "invalid": invalid, "rows": results, "stats": st}))
+    let mut out = json!({"imported": imported, "updated": updated, "skipped_duplicates": skipped, "invalid": invalid, "rows": results, "stats": st});
+    if actor.is_some() {
+        out["batch"] = json!(batch);
+    }
+    Ok(out)
 }
 
-/// Row action `update`: merge the given fields into the row and route it back through the importer.
-pub fn update_row(c: &mut Connection, inst: &MailInstance, id: &str, fields: &Value) -> Result<QueueRow> {
+/// Row action `update`: merge the given fields into the row and route it back through the importer (journaled as
+/// [`add_mails`] with `actor`). Returns the row and the batch.
+pub fn update_row(c: &mut Connection, inst: &MailInstance, id: &str, fields: &Value, actor: Option<&str>) -> Result<(QueueRow, Option<i64>)> {
     let m = get_mail(c, id)?.ok_or_else(|| anyhow!("no mail with id {id:?} (not found)"))?;
     anyhow::ensure!(m.state != "sent", "this mail is already sent - cannot edit a sent row");
     // an existing row keeps the template it rendered with (no identity default re-applied on edit)
@@ -623,11 +664,11 @@ pub fn update_row(c: &mut Connection, inst: &MailInstance, id: &str, fields: &Va
             }
         }
     }
-    let out = add_mails(c, inst, &json!({"mails": [merged]}))?;
+    let out = add_mails(c, inst, &json!({"mails": [merged]}), actor)?;
     if let Some(inv) = out["invalid"].as_array().and_then(|a| a.first()) {
         bail!("{}", inv["error"].as_str().unwrap_or("invalid"));
     }
-    get_mail(c, id)?.ok_or_else(|| anyhow!("row vanished"))
+    Ok((get_mail(c, id)?.ok_or_else(|| anyhow!("row vanished"))?, out["batch"].as_i64()))
 }
 
 /// Row action `ready`: re-arm after a fix (never a sent row; must validate clean).
@@ -759,13 +800,24 @@ pub fn setting_set(c: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// [`setting_set`] journaled into `batch` (undo puts the old value back, or drops a key that was absent). An
+/// unchanged value writes nothing, so re-saving the gear unchanged is no undo step. Returns whether it changed.
+pub fn setting_set_in(c: &Connection, batch: i64, actor: &str, key: &str, value: &str) -> Result<bool> {
+    let before = SETTING_UNDO.snap(c, &[&key])?;
+    if before.as_ref().and_then(|r| r["value"].as_str()) == Some(value) {
+        return Ok(false);
+    }
+    setting_set(c, key, value)?;
+    SETTING_UNDO.record(c, batch, actor, &[&key], before)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil;
 
     fn import(t: &testutil::TempDb, inst: &MailInstance, p: Value) -> Value {
-        t.db.write(|c| add_mails(c, inst, &p)).unwrap()
+        t.db.write(|c| add_mails(c, inst, &p, None)).unwrap()
     }
 
     #[test]
@@ -814,7 +866,7 @@ mod tests {
         let c = g("c");
         assert_eq!((c.state.as_str(), c.to_email.as_str(), c.placeholders["gutschein"].as_str()), ("sent", "c@b.de", "1"));
         // row actions refuse a sent row
-        assert!(t.db.write(|c| update_row(c, &z, "c", &json!({"to": "x@y.de"}))).unwrap_err().to_string().contains("already sent"));
+        assert!(t.db.write(|c| update_row(c, &z, "c", &json!({"to": "x@y.de"}), None)).unwrap_err().to_string().contains("already sent"));
         assert!(t.db.write(|c| rearm(c, &z, "c")).is_err());
         assert!(t.db.write(|c| block(c, "c")).is_err());
     }
@@ -844,13 +896,13 @@ mod tests {
             ("subject", json!({"subject": "Neu"})),
             ("identity", json!({"identity": "support"})),
         ] {
-            t.db.write(|c| update_row(c, &z, "d", &edit)).unwrap();
+            t.db.write(|c| update_row(c, &z, "d", &edit, None)).unwrap();
             check(label, &t);
         }
         std::fs::write(&f, b"v2 changed bytes").unwrap();
         check("attachment bytes", &t);
         t.db.write(|c| save_template(c, KIND_CUSTOM, "default", "Subject: x\nAnders {first_name}")).unwrap();
-        t.db.write(|c| update_row(c, &z, "d", &json!({"subject": null}))).unwrap();
+        t.db.write(|c| update_row(c, &z, "d", &json!({"subject": null}), None)).unwrap();
         check("template", &t);
     }
 
@@ -950,9 +1002,9 @@ mod tests {
         import(&t, &testutil::zeitwerk(), json!([{"id": "n1", "to": "a@b.de", "placeholders": {"gutschein": "1"}}]));
         assert_eq!((g("n1").template, g("n1").state.as_str()), (None, "ready"));
         // an edit of the body keeps the template and re-checks the guard
-        t.db.write(|c| update_row(c, &z, "z1", &json!({"body": "Neu\n\n0172 52 52 531\nmail@zeitwerk-home.de"}))).unwrap();
+        t.db.write(|c| update_row(c, &z, "z1", &json!({"body": "Neu\n\n0172 52 52 531\nmail@zeitwerk-home.de"}), None)).unwrap();
         assert_eq!((g("z1").template.as_deref(), g("z1").state.as_str()), (Some("zeitwerk"), "error"));
-        t.db.write(|c| update_row(c, &z, "z1", &json!({"body": "Neu"}))).unwrap();
+        t.db.write(|c| update_row(c, &z, "z1", &json!({"body": "Neu"}), None)).unwrap();
         assert_eq!((g("z1").state.as_str(), g("z1").placeholders.get("body").map(String::as_str)), ("ready", Some("Neu")));
     }
 

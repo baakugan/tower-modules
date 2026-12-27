@@ -4,13 +4,15 @@
 //!
 //! GET  /config                      instance: lang, identities, features, send flag, remembered test address
 //! GET  /gate                       attachment gate: own addresses + trusted sender domains (mail page gear)
-//! POST /gate                       {own, trusted} — replace both lists
+//! POST /gate                       {own, trusted, identities?} — replace the lists (one undo step → {batch})
 //! GET  /custom/schema               machine-readable import contract (+ sample)
 //! GET  /custom/sample.json          sample payload (download)
 //! GET  /custom/queue                the queue with preview subject + confirmation digest per row
 //! POST /custom/import               import JSON (≤ 2 MB) — NEVER sends
 //! POST /custom/row/{id}             {action: update|ready|error|remove, …fields}
 //! DELETE /custom/row/{id}           remove
+//!   (the page's writes — gear, import, row actions, template saves, draft create with `?undo=true` / delete /
+//!   restore, opt-outs — are undo steps of the request user, ADR 0062: the answer carries their `batch`)
 //! GET  /custom/preview?id=|template= render without sending
 //! GET  /custom/templates?name=      template names + one text
 //! POST /custom/templates/{name}     save (previous text kept)
@@ -129,19 +131,23 @@ struct GateReq {
     identities: Vec<crate::IdentityOverride>,
 }
 
-async fn gate_set(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
+async fn gate_set(State(s): State<St>, Extension(u): Extension<User>, h: HeaderMap, body: Bytes) -> R {
     let data = json_body(&h, &body)?;
     let req: GateReq = serde_json::from_value(data).map_err(|e| bad(StatusCode::BAD_REQUEST, e.to_string()))?;
     let st = s.clone();
-    blocking(move || st.host.db.write(|c| {
-        store::setting_set(c, "inbox_own_addresses", &serde_json::to_string(&req.own)?)?;
-        store::setting_set(c, "inbox_attachment_trusted_domains", &serde_json::to_string(&req.trusted)?)?;
+    let batch = blocking(move || st.host.db.write(|c| {
+        let tx = c.transaction()?;
+        let b = tower_core::write::new_batch(&tx, &u.name, "mail settings")?;
+        store::setting_set_in(&tx, b, &u.name, "inbox_own_addresses", &serde_json::to_string(&req.own)?)?;
+        store::setting_set_in(&tx, b, &u.name, "inbox_attachment_trusted_domains", &serde_json::to_string(&req.trusted)?)?;
         if !req.identities.is_empty() {
-            store::setting_set(c, "mail_identities", &serde_json::to_string(&req.identities)?)?;
+            store::setting_set_in(&tx, b, &u.name, "mail_identities", &serde_json::to_string(&req.identities)?)?;
         }
-        Ok(())
+        let b = tower_core::undo::keep_if_used(&tx, b)?;
+        tx.commit()?;
+        Ok(b)
     })).await?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(json!({ "ok": true, "batch": batch })))
 }
 
 async fn schema(State(s): State<St>) -> Json<Value> {
@@ -196,18 +202,18 @@ async fn queue(State(s): State<St>) -> R {
     .await
 }
 
-async fn import(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
+async fn import(State(s): State<St>, Extension(u): Extension<User>, h: HeaderMap, body: Bytes) -> R {
     if body.len() > MAX_IMPORT_BYTES {
         return Err(bad(StatusCode::PAYLOAD_TOO_LARGE, format!("payload too large (> {MAX_IMPORT_BYTES} bytes)")));
     }
     let payload = json_body(&h, &body)?;
     let st = s.clone();
-    let mut out = blocking(move || st.host.db.write(|c| store::add_mails(c, &st.inst, &payload))).await?;
+    let mut out = blocking(move || st.host.db.write(|c| store::add_mails(c, &st.inst, &payload, Some(&u.name)))).await?;
     out["ok"] = json!(true);
     Ok(Json(out))
 }
 
-async fn row_action(State(s): State<St>, Path(id): Path<String>, h: HeaderMap, body: Bytes) -> R {
+async fn row_action(State(s): State<St>, Extension(u): Extension<User>, Path(id): Path<String>, h: HeaderMap, body: Bytes) -> R {
     let data = json_body(&h, &body)?;
     let action = data["action"].as_str().unwrap_or("").trim().to_string();
     let st = s.clone();
@@ -215,19 +221,25 @@ async fn row_action(State(s): State<St>, Path(id): Path<String>, h: HeaderMap, b
         let db = &st.host.db;
         let exists = db.read(|c| store::get_mail(c, &id))?.is_some();
         anyhow::ensure!(exists, "no mail with id {id:?} (not found)");
+        let step = |label: &str, f: &dyn Fn(&rusqlite::Connection) -> anyhow::Result<()>| {
+            db.write(|c| store::undoable(c, &store::QUEUE_UNDO, &u.name, &format!("{label} mail {id}"), &[&id], f)).map(|(_, b)| b)
+        };
         Ok(Json(match action.as_str() {
             "remove" => {
-                db.write(|c| store::remove_mail(c, &id))?;
-                json!({"ok": true, "removed": id, "stats": db.read(store::stats)?})
+                let batch = step("remove", &|c| store::remove_mail(c, &id).map(|_| ()))?;
+                json!({"ok": true, "removed": id, "batch": batch, "stats": db.read(store::stats)?})
             }
-            "update" => json!({"ok": true, "row": db.write(|c| store::update_row(c, &st.inst, &id, &data))?, "stats": db.read(store::stats)?}),
+            "update" => {
+                let (row, batch) = db.write(|c| store::update_row(c, &st.inst, &id, &data, Some(&u.name)))?;
+                json!({"ok": true, "row": row, "batch": batch, "stats": db.read(store::stats)?})
+            }
             "ready" => {
-                db.write(|c| store::rearm(c, &st.inst, &id))?;
-                json!({"ok": true, "row": db.read(|c| store::get_mail(c, &id))?})
+                let batch = step("re-arm", &|c| store::rearm(c, &st.inst, &id))?;
+                json!({"ok": true, "row": db.read(|c| store::get_mail(c, &id))?, "batch": batch})
             }
             "error" => {
-                db.write(|c| store::block(c, &id))?;
-                json!({"ok": true, "row": db.read(|c| store::get_mail(c, &id))?})
+                let batch = step("block", &|c| store::block(c, &id))?;
+                json!({"ok": true, "row": db.read(|c| store::get_mail(c, &id))?, "batch": batch})
             }
             a => anyhow::bail!("unknown action {a:?}"),
         }))
@@ -236,11 +248,12 @@ async fn row_action(State(s): State<St>, Path(id): Path<String>, h: HeaderMap, b
     .map_err(|e| if e.1.contains("already sent") { ApiError(StatusCode::CONFLICT, e.1) } else { e })
 }
 
-async fn row_delete(State(s): State<St>, Path(id): Path<String>) -> R {
+async fn row_delete(State(s): State<St>, Extension(u): Extension<User>, Path(id): Path<String>) -> R {
     let st = s.clone();
     blocking(move || {
-        anyhow::ensure!(st.host.db.write(|c| store::remove_mail(c, &id))?, "no mail with id {id:?} (not found)");
-        Ok(Json(json!({"ok": true, "removed": id, "stats": st.host.db.read(store::stats)?})))
+        let (removed, batch) = st.host.db.write(|c| store::undoable(c, &store::QUEUE_UNDO, &u.name, &format!("remove mail {id}"), &[&id], |tx| store::remove_mail(tx, &id)))?;
+        anyhow::ensure!(removed, "no mail with id {id:?} (not found)");
+        Ok(Json(json!({"ok": true, "removed": id, "batch": batch, "stats": st.host.db.read(store::stats)?})))
     })
     .await
 }
@@ -301,14 +314,17 @@ async fn templates(State(s): State<St>, Query(q): Query<TplQ>) -> R {
     .await
 }
 
-async fn template_save(State(s): State<St>, Path(name): Path<String>, h: HeaderMap, body: Bytes) -> R {
+async fn template_save(State(s): State<St>, Extension(u): Extension<User>, Path(name): Path<String>, h: HeaderMap, body: Bytes) -> R {
     let data = json_body(&h, &body)?;
     let name = data["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or(name);
+    let name = name.trim().to_string();
     let text = data["text"].as_str().unwrap_or("").to_string();
     let st = s.clone();
     blocking(move || {
-        let (bytes, prev) = st.host.db.write(|c| store::save_template(c, KIND_CUSTOM, &name, &text))?;
-        Ok(Json(json!({"ok": true, "name": name.trim(), "bytes": bytes, "prev_bytes": prev})))
+        let ((bytes, prev), batch) = st.host.db.write(|c| {
+            store::undoable(c, &store::TEMPLATE_UNDO, &u.name, &format!("template {name}"), &[&KIND_CUSTOM, &name], |tx| store::save_template(tx, KIND_CUSTOM, &name, &text))
+        })?;
+        Ok(Json(json!({"ok": true, "name": name, "bytes": bytes, "prev_bytes": prev, "batch": batch})))
     })
     .await
 }
@@ -532,14 +548,16 @@ async fn fu_templates(State(s): State<St>, Query(q): Query<FuQ>) -> R {
     .await
 }
 
-async fn fu_template_save(State(s): State<St>, Path(name): Path<String>, h: HeaderMap, body: Bytes) -> R {
+async fn fu_template_save(State(s): State<St>, Extension(u): Extension<User>, Path(name): Path<String>, h: HeaderMap, body: Bytes) -> R {
     fu_src(&s)?;
     let data = json_body(&h, &body)?;
     let text = data["text"].as_str().unwrap_or("").to_string();
     let st = s.clone();
     blocking(move || {
-        let (bytes, prev) = st.host.db.write(|c| followup::save_template(c, &name, &text))?;
-        Ok(Json(json!({"ok": true, "name": name, "bytes": bytes, "prev_bytes": prev})))
+        let ((bytes, prev), batch) = st.host.db.write(|c| {
+            store::undoable(c, &store::TEMPLATE_UNDO, &u.name, &format!("follow-up template {name}"), &[&followup::KIND, &name], |tx| followup::save_template(tx, &name, &text))
+        })?;
+        Ok(Json(json!({"ok": true, "name": name, "bytes": bytes, "prev_bytes": prev, "batch": batch})))
     })
     .await
 }
@@ -776,17 +794,24 @@ async fn nl_drafts(State(s): State<St>, Query(q): Query<BTreeMap<String, String>
     Ok(Json(v))
 }
 
-/// `{from}` (a copy of that draft) or `{subject, text, featured, subjects?}` → a new working copy + its items.
-async fn nl_draft_create(State(s): State<St>, h: HeaderMap, body: Bytes) -> R {
+/// `{from}` (a copy of that draft) or `{subject, text, featured, subjects?}` → a new working copy + its items. With
+/// `?undo=true` (a copy or take-over the operator asked for) the new row is an undo step → `batch`; without (the
+/// editor's first autosave) it is not.
+async fn nl_draft_create(State(s): State<St>, Extension(u): Extension<User>, Query(q): Query<BTreeMap<String, String>>, h: HeaderMap, body: Bytes) -> R {
     nl_on(&s)?;
     let data = json_body(&h, &body)?;
     let from = data["from"].as_i64();
     let content = from.is_none().then(|| content_arg(&data));
+    let step = q.get("undo").is_some_and(|v| v == "true");
     let st = s.clone();
     nl_blocking(move || {
-        let d = st.host.db.write(|c| crate::drafts::create(c, from, content))?;
+        let (d, batch) = if step {
+            st.host.db.write(|c| crate::drafts::create_step(c, from, content, &u.name))?
+        } else {
+            (st.host.db.write(|c| crate::drafts::create(c, from, content))?, None)
+        };
         let items: Vec<Value> = st.host.db.read(|c| newsletter::featured_items(c, &st.inst, &d.featured))?.iter().map(|i| newsletter::item_json(&st.inst, i)).collect();
-        Ok(Json(json!({"ok": true, "draft": d, "items": items})))
+        Ok(Json(json!({"ok": true, "draft": d, "items": items, "batch": batch})))
     })
     .await
 }
@@ -800,18 +825,18 @@ async fn nl_draft_save(State(s): State<St>, Path(id): Path<i64>, h: HeaderMap, b
     Ok(Json(json!({"ok": true, "draft": d})))
 }
 
-async fn nl_draft_delete(State(s): State<St>, Path(id): Path<i64>) -> R {
+async fn nl_draft_delete(State(s): State<St>, Extension(u): Extension<User>, Path(id): Path<i64>) -> R {
     nl_on(&s)?;
     let st = s.clone();
-    nl_blocking(move || st.host.db.write(|c| crate::drafts::delete(c, id))).await?;
-    Ok(Json(json!({"ok": true})))
+    let batch = nl_blocking(move || st.host.db.write(|c| crate::drafts::delete(c, id, &u.name))).await?;
+    Ok(Json(json!({"ok": true, "batch": batch})))
 }
 
-async fn nl_draft_restore(State(s): State<St>, Path(id): Path<i64>) -> R {
+async fn nl_draft_restore(State(s): State<St>, Extension(u): Extension<User>, Path(id): Path<i64>) -> R {
     nl_on(&s)?;
     let st = s.clone();
-    let d = nl_blocking(move || st.host.db.write(|c| crate::drafts::restore(c, id))).await?;
-    Ok(Json(json!({"ok": true, "draft": d})))
+    let (d, batch) = nl_blocking(move || st.host.db.write(|c| crate::drafts::restore(c, id, &u.name))).await?;
+    Ok(Json(json!({"ok": true, "draft": d, "batch": batch})))
 }
 
 async fn nl_stop(State(s): State<St>) -> R {
@@ -1050,6 +1075,96 @@ mod tests {
         let (s, _) = call(&r, "POST", "/custom/row/h1", Some(json!({"action": "update", "to": "x@y.de"}))).await;
         assert_eq!(s, StatusCode::CONFLICT);
         assert_eq!(f.sent_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn page_writes_are_undo_steps_over_http() {
+        let t = testutil::db();
+        let r = app(send::tests::live(), &t, Arc::new(FakeTransport::new()));
+        let batch = |v: &Value| v["batch"].as_i64().unwrap_or_else(|| panic!("no batch: {v}"));
+        let actor = |b: i64| t.db.read(|c| Ok(c.query_row("SELECT actor FROM batches WHERE id = ?", [b], |r| r.get::<_, String>(0))?)).unwrap();
+        let row = |id: &str| t.db.read(|c| store::QUEUE_UNDO.snap(c, &[&id])).unwrap();
+
+        // import: one step over every row it touched, written as the request user
+        let mail = |id: &str| json!({"id": id, "name": "Anna", "to": "anna@example.com", "placeholders": {"gutschein": "1"}});
+        let (_, v) = call(&r, "POST", "/custom/import", Some(json!({"mails": [mail("h1"), mail("h2")]}))).await;
+        let imp = batch(&v);
+        assert_eq!(actor(imp), "philip");
+        let h1 = row("h1").expect("imported");
+        // remove → undo puts the same row back
+        let (s, v) = call(&r, "POST", "/custom/row/h1", Some(json!({"action": "remove"}))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let rm = batch(&v);
+        assert!(row("h1").is_none());
+        assert_eq!(testutil::undo(&t.db, rm), vec!["_mail_queue"]);
+        assert_eq!(row("h1"), Some(h1.clone()), "the removed row comes back whole");
+        // block → undo makes it ready again
+        let (_, v) = call(&r, "POST", "/custom/row/h1", Some(json!({"action": "error"}))).await;
+        assert_eq!(row("h1").unwrap()["state"], "error");
+        testutil::undo(&t.db, batch(&v));
+        assert_eq!(row("h1"), Some(h1));
+        // a mail sent since the import: the import's undo refuses whole instead of dropping the sent record
+        t.db.write(|c| Ok(c.execute("UPDATE mail_queue SET state = 'sent' WHERE id = 'h2'", [])?)).unwrap();
+        let err = t.db.write(|c| tower_core::write::undo(c, "philip", imp)).unwrap_err().to_string();
+        assert!(err.contains("changed after this step"), "{err}");
+        assert!(row("h1").is_some() && row("h2").unwrap()["state"] == "sent");
+        t.db.write(|c| Ok(c.execute("UPDATE mail_queue SET state = 'ready' WHERE id = 'h2'", [])?)).unwrap();
+        // undo of the import drops both rows again
+        testutil::undo(&t.db, imp);
+        assert!(row("h1").is_none() && row("h2").is_none());
+
+        // template: undo of an edit restores the previous text, undo of the first save drops the template
+        let tpl = |n: &str| t.db.read(|c| store::get_template(c, KIND_CUSTOM, n)).unwrap();
+        let (_, v) = call(&r, "POST", "/custom/templates/neu", Some(json!({"text": "Subject: A\nBody A"}))).await;
+        let created = batch(&v);
+        let (_, v) = call(&r, "POST", "/custom/templates/neu", Some(json!({"text": "Subject: B\nBody B"}))).await;
+        let edited = batch(&v);
+        assert_eq!(tpl("neu").unwrap().text, "Subject: B\nBody B");
+        testutil::undo(&t.db, edited);
+        let back = tpl("neu").unwrap();
+        assert_eq!((back.text.as_str(), back.prev_text), ("Subject: A\nBody A", None));
+        testutil::undo(&t.db, created);
+        assert!(tpl("neu").is_none());
+
+        // gear: one step over the changed lists; saving it unchanged is no step
+        let (_, before) = call(&r, "GET", "/gate", None).await;
+        let (_, v) = call(&r, "POST", "/gate", Some(json!({"own": ["me@x.de"], "trusted": ["x.de"]}))).await;
+        let g = batch(&v);
+        let (_, v) = call(&r, "POST", "/gate", Some(json!({"own": ["me@x.de"], "trusted": ["x.de"]}))).await;
+        assert!(v["batch"].is_null(), "{v}");
+        assert_eq!(testutil::undo(&t.db, g).len(), 2);
+        assert_eq!(call(&r, "GET", "/gate", None).await.1, before);
+
+        // drafts: the first autosave is no step; a copy is, and its undo keeps what was typed into it since
+        let (_, v) = call(&r, "POST", "/newsletter/drafts", Some(json!({"subject": "A", "text": "T", "featured": []}))).await;
+        assert!(v["batch"].is_null(), "{v}");
+        let id = v["draft"]["id"].as_i64().unwrap();
+        let (_, v) = call(&r, "POST", "/newsletter/drafts?undo=true", Some(json!({"from": id}))).await;
+        let (copy, copied) = (v["draft"]["id"].as_i64().unwrap(), batch(&v));
+        let (_, v) = call(&r, "POST", &format!("/newsletter/drafts/{copy}"), Some(json!({"subject": "A", "text": "getippt", "featured": []}))).await;
+        assert_eq!(v["draft"]["id"].as_i64(), Some(copy));
+        testutil::undo(&t.db, copied);
+        let (text, gone): (String, bool) = t.db.read(|c| Ok(c.query_row("SELECT text, deleted_at IS NOT NULL FROM mail_nl_draft WHERE id = ?", [copy], |r| Ok((r.get(0)?, r.get(1)?)))?)).unwrap();
+        assert_eq!((text.as_str(), gone), ("getippt", true));
+        assert_eq!(call(&r, "GET", "/newsletter/drafts", None).await.1["working_id"].as_i64(), Some(id));
+        // delete → undo brings it back; restore → undo deletes it again
+        let (_, v) = call(&r, "DELETE", &format!("/newsletter/drafts/{id}"), None).await;
+        testutil::undo(&t.db, batch(&v));
+        assert_eq!(call(&r, "GET", "/newsletter/drafts", None).await.1["working_id"].as_i64(), Some(id));
+        call(&r, "DELETE", &format!("/newsletter/drafts/{id}"), None).await;
+        let (_, v) = call(&r, "POST", &format!("/newsletter/drafts/{id}/restore"), None).await;
+        assert_eq!(v["draft"]["id"].as_i64(), Some(id));
+        testutil::undo(&t.db, batch(&v));
+        assert_eq!(call(&r, "GET", "/newsletter/drafts", None).await.1["total"].as_i64(), Some(0));
+
+        // a local opt-out and its removal are steps too
+        let (_, v) = call(&r, "POST", "/newsletter/unsub", Some(json!({"email": "Carl@W.de"}))).await;
+        let on = batch(&v);
+        let (_, v) = call(&r, "POST", "/newsletter/unsub", Some(json!({"email": "carl@w.de", "remove": true}))).await;
+        testutil::undo(&t.db, batch(&v));
+        assert_eq!(t.db.read(newsletter::unsub_list).unwrap().len(), 1, "removal undone");
+        testutil::undo(&t.db, on);
+        assert!(t.db.read(newsletter::unsub_list).unwrap().is_empty());
     }
 
     #[tokio::test]

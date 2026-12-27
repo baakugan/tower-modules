@@ -18,7 +18,8 @@
 //! - `GET /source?r&p` — `{text, sha, eol}` for the editor: text kinds on a writable root, else 404
 //! - `PUT /file?r&p` — `{text, base}` rewrites one **existing** text file, and only while its bytes still hash
 //!   to `base` (else 409 `{error:"changed", sha, mtime}`). Atomic (temp file in the same dir + rename), original
-//!   mode kept. No create, rename or delete (ADR 0039 §1–§4).
+//!   mode kept. No create, rename or delete (ADR 0039 §1–§4). Each save is an undo step of the user (ADR 0062):
+//!   journaled under [`UNDO_ENTITY`], answered with `batch`; [`FilesUndo`] puts the old text back.
 //! - `GET /raw?r&p` — the bytes (images/PDF ≤ 5 MB; SVG and text as `text/plain`), `inline`, `nosniff`
 //! - `GET /search?r&q&mode=name|text` — filename filter (index) or full text (`rg --json`), ≤ 200 hits
 //! - `GET /style.css` — the syntax-theme classes for light and dark, in `@layer modules` (the module's own
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tower_core::module::{Module, UiCss};
+use tower_core::undo::{AuditEntry, UndoHook};
 
 pub const ID: &str = "files";
 /// Text above this is not rendered.
@@ -456,7 +458,8 @@ pub fn source(f: &Files, key: &str, rel: &str) -> Result<Value, NotFound> {
     }))
 }
 
-/// Why a write did not happen. Everything but [`WriteErr::Conflict`] answers like a read refusal.
+/// Why a write did not happen. Everything but [`WriteErr::Conflict`] and [`WriteErr::Journal`] answers like a read
+/// refusal.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WriteErr {
     NotFound,
@@ -464,19 +467,50 @@ pub enum WriteErr {
     Conflict { sha: String, mtime: Option<u64> },
     /// The new text is over [`TEXT_MAX`].
     TooLarge,
+    /// The undo journal could not be written; the file was left as it was.
+    Journal(String),
 }
 
-/// Rewrite one existing text file (ADR 0039 §1–§5). Only while the bytes on disk still hash to `base`; the new
-/// content goes to a temp file in the *same* directory, keeps the original mode, and is renamed onto the
-/// canonical target — atomic, and a symlink inside the root keeps pointing at the file it rewrote.
-pub fn write(f: &Files, key: &str, rel: &str, text: &str, base: &str, user: &str) -> Result<Value, WriteErr> {
-    let nf = || WriteErr::NotFound;
-    let (root, path) = writable_target(f, key, rel).map_err(|_| nf())?;
-    let cur = std::fs::read(&path).map_err(|_| nf())?;
-    // the same set of files `/source` hands out: text, ≤ TEXT_MAX
+/// Pseudo-entity of text-file saves in the undo journal (ADR 0062). One entry per save: row_id 0,
+/// field `<root key>:<root-relative path>`, old `{text, sha}`, new `{sha}`.
+pub const UNDO_ENTITY: &str = "_files";
+
+/// The current bytes of a writable text file: the same set `/source` hands out (text, ≤ TEXT_MAX), reached through
+/// [`writable_target`]. Returns the root, the canonical path and the bytes.
+fn current_text(f: &Files, key: &str, rel: &str) -> Result<(Root, PathBuf, Vec<u8>), NotFound> {
+    let (root, path) = writable_target(f, key, rel)?;
+    let cur = std::fs::read(&path).map_err(|_| NotFound)?;
     if cur.len() as u64 > TEXT_MAX || as_text(&cur).is_none() {
-        return Err(nf());
+        return Err(NotFound);
     }
+    Ok((root, path, cur))
+}
+
+/// Replace the file at the canonical `path` with `bytes`: a temp file in the *same* directory that takes the
+/// original mode, renamed onto the target — atomic, and a symlink inside the root keeps pointing at the file it
+/// rewrote.
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let perms = std::fs::metadata(path)?.permissions();
+    let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent directory"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    {
+        let file = tmp.as_file_mut();
+        file.write_all(bytes)?;
+        file.set_permissions(perms)?;
+        file.flush()?;
+        file.sync_all()?;
+    }
+    // rename onto the canonical target: atomic, and nothing ever holds a half-written file
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Rewrite one existing text file (ADR 0039 §1–§5) as an undo step of `user` (ADR 0062). Only while the bytes on
+/// disk still hash to `base`; the old text is journaled first and the file replaced inside the same transaction, so
+/// a failed write leaves no step and a failed journal leaves the file untouched. The answer carries `batch`.
+pub fn write(f: &Files, c: &mut rusqlite::Connection, key: &str, rel: &str, text: &str, base: &str, user: &str) -> Result<Value, WriteErr> {
+    let nf = || WriteErr::NotFound;
+    let (root, path, cur) = current_text(f, key, rel).map_err(|_| nf())?;
     let sha = sha_hex(&cur);
     if !base.eq_ignore_ascii_case(&sha) {
         // Obsidian, Syncthing or Hermes wrote it since the editor loaded it (or `base` is junk): never silently.
@@ -487,27 +521,59 @@ pub fn write(f: &Files, key: &str, rel: &str, text: &str, base: &str, user: &str
     if bytes.len() as u64 > TEXT_MAX {
         return Err(WriteErr::TooLarge);
     }
-    let perms = std::fs::metadata(&path).map_err(|_| nf())?.permissions();
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or_else(nf)?).map_err(|_| nf())?;
-    {
-        let file = tmp.as_file_mut();
-        file.write_all(bytes).map_err(|_| nf())?;
-        file.set_permissions(perms).map_err(|_| nf())?;
-        file.flush().map_err(|_| nf())?;
-        file.sync_all().map_err(|_| nf())?;
-    }
-    // rename onto the canonical target: atomic, and nothing ever holds a half-written file
-    tmp.persist(&path).map_err(|_| nf())?;
-    let meta = std::fs::metadata(&path).map_err(|_| nf())?;
+    let rel = root.rel_of(&path).ok_or_else(nf)?;
     let new_sha = sha_hex(bytes);
-    tracing::info!(
-        user,
-        root = key,
-        path = %root.rel_of(&path).unwrap_or_default(),
-        bytes = bytes.len(),
-        "mod-files: saved"
-    );
-    Ok(json!({ "sha": new_sha, "mtime": mtime(&meta), "size": meta.len() }))
+    let jerr = |e: anyhow::Error| WriteErr::Journal(format!("{e:#}"));
+    let tx = c.transaction().map_err(|e| jerr(e.into()))?;
+    // the old text is valid UTF-8 by `current_text`, so the undo restores it byte for byte
+    let old = json!({ "text": as_text(&cur), "sha": sha });
+    let field = format!("{key}:{rel}");
+    // a save that changes no byte is no undo step (Cmd+Z would undo nothing)
+    let batch = if new_sha == sha {
+        None
+    } else {
+        tower_core::undo::step(&tx, user, &format!("Save {rel}"), UNDO_ENTITY, 0, "save", Some(&field), &old, &json!({ "sha": new_sha }), false).map_err(jerr)?
+    };
+    replace(&path, bytes).map_err(|_| nf())?;
+    tx.commit().map_err(|e| jerr(e.into()))?;
+    let meta = std::fs::metadata(&path).map_err(|_| nf())?;
+    tracing::info!(user, root = key, path = %rel, bytes = bytes.len(), "mod-files: saved");
+    Ok(json!({ "sha": new_sha, "mtime": mtime(&meta), "size": meta.len(), "batch": batch }))
+}
+
+/// Undo of a save: puts the journaled old text back. The target is re-resolved through [`writable_target`] (roots,
+/// block list, canonicalisation, writable keys as configured *now*) — the stored path is never trusted. Refuses when
+/// the file is gone, no longer writable, or no longer the bytes the save wrote (changed meanwhile: never clobbered).
+pub struct FilesUndo {
+    pub files: Arc<Files>,
+}
+
+impl UndoHook for FilesUndo {
+    fn entity(&self) -> &'static str {
+        UNDO_ENTITY
+    }
+
+    fn revert(&self, tx: &rusqlite::Transaction, batch: i64, actor: &str, e: &AuditEntry) -> anyhow::Result<bool> {
+        let field = e.field.as_deref().unwrap_or_default();
+        let (key, rel) = field.split_once(':').ok_or_else(|| anyhow::anyhow!("file undo entry without a root: {field}"))?;
+        let (old_text, old_sha, saved_sha) = match (e.old["text"].as_str(), e.old["sha"].as_str(), e.new["sha"].as_str()) {
+            (Some(t), Some(o), Some(n)) => (t, o, n),
+            _ => anyhow::bail!("file undo entry for {field} lacks its text or sha"),
+        };
+        let (_, path, cur) = current_text(&self.files, key, rel).map_err(|_| anyhow::anyhow!("{rel} is gone or not writable any more"))?;
+        let sha = sha_hex(&cur);
+        if sha.eq_ignore_ascii_case(old_sha) {
+            return Ok(false);
+        }
+        if !sha.eq_ignore_ascii_case(saved_sha) {
+            anyhow::bail!("{rel} changed on disk after the save; not undone");
+        }
+        // journal first: a failed audit aborts before the file is touched, a failed replace rolls the audit back
+        tower_core::write::audit_pub(tx, batch, actor, UNDO_ENTITY, 0, "save", Some(field), &json!({ "text": as_text(&cur), "sha": sha }), &json!({ "sha": old_sha }))?;
+        replace(&path, old_text.as_bytes())?;
+        tracing::info!(user = actor, root = key, path = rel, "mod-files: save undone");
+        Ok(true)
+    }
 }
 
 /// MIME for the raw route. Never `text/html` or `image/svg+xml` (both can run script).
@@ -617,6 +683,7 @@ mod web {
     use axum::routing::get;
     use axum::{Extension, Json};
     use serde::Deserialize;
+    use tower_core::Db;
     use tower_core::module::web::User;
 
     #[derive(Deserialize)]
@@ -638,7 +705,14 @@ mod web {
         base: String,
     }
 
-    type St = State<Arc<Files>>;
+    /// The routes' state: the roots, and the database the save journals into.
+    #[derive(Clone)]
+    pub struct App {
+        f: Arc<Files>,
+        db: Arc<Db>,
+    }
+
+    type St = State<App>;
 
     fn nf() -> Response {
         (StatusCode::NOT_FOUND, axum::Json(json!({ "error": "Not found" }))).into_response()
@@ -656,7 +730,7 @@ mod web {
         }
     }
 
-    pub fn routes(f: Arc<Files>) -> Router {
+    pub fn routes(f: Arc<Files>, db: Arc<Db>) -> Router {
         Router::new()
             .route("/roots", get(roots_r))
             .route("/tree", get(tree_r))
@@ -666,32 +740,34 @@ mod web {
             .route("/raw", get(raw_r))
             .route("/search", get(search_r))
             .route("/style.css", get(css_r))
-            .with_state(f)
+            .with_state(App { f, db })
     }
 
-    async fn roots_r(State(f): St) -> Response {
-        run(f, |f| Ok(roots_value(f))).await
+    async fn roots_r(State(a): St) -> Response {
+        run(a.f, |f| Ok(roots_value(f))).await
     }
-    async fn tree_r(State(f): St, Query(q): Query<Q>) -> Response {
-        run(f, move |f| tree(f, &q.r, &q.p)).await
+    async fn tree_r(State(a): St, Query(q): Query<Q>) -> Response {
+        run(a.f, move |f| tree(f, &q.r, &q.p)).await
     }
-    async fn file_r(State(f): St, Query(q): Query<Q>) -> Response {
-        run(f, move |f| file(f, &q.r, &q.p)).await
+    async fn file_r(State(a): St, Query(q): Query<Q>) -> Response {
+        run(a.f, move |f| file(f, &q.r, &q.p)).await
     }
-    async fn source_r(State(f): St, Query(q): Query<Q>) -> Response {
-        run(f, move |f| source(f, &q.r, &q.p)).await
+    async fn source_r(State(a): St, Query(q): Query<Q>) -> Response {
+        run(a.f, move |f| source(f, &q.r, &q.p)).await
     }
-    async fn file_put_r(State(f): St, Extension(u): Extension<User>, Query(q): Query<Q>, Json(b): Json<PutIn>) -> Response {
+    async fn file_put_r(State(a): St, Extension(u): Extension<User>, Query(q): Query<Q>, Json(b): Json<PutIn>) -> Response {
         let user = u.name;
-        let res = tokio::task::spawn_blocking(move || write(&f, &q.r, &q.p, &b.text, &b.base, &user)).await;
+        let res = tokio::task::spawn_blocking(move || a.db.write(|c| Ok(write(&a.f, c, &q.r, &q.p, &b.text, &b.base, &user)))).await;
+        let Ok(Ok(res)) = res else { return nf() };
         let mut r = match res {
-            Ok(Ok(v)) => Json(v).into_response(),
+            Ok(v) => Json(v).into_response(),
             // a refused write is indistinguishable from a refused read, and it created nothing
-            Ok(Err(WriteErr::NotFound)) | Err(_) => return nf(),
-            Ok(Err(WriteErr::TooLarge)) => {
+            Err(WriteErr::NotFound) => return nf(),
+            Err(WriteErr::Journal(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+            Err(WriteErr::TooLarge) => {
                 (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "Text is larger than 2 MB" }))).into_response()
             }
-            Ok(Err(WriteErr::Conflict { sha, mtime })) => (
+            Err(WriteErr::Conflict { sha, mtime }) => (
                 StatusCode::CONFLICT,
                 Json(json!({ "error": "changed", "sha": sha, "mtime": mtime })),
             )
@@ -701,11 +777,11 @@ mod web {
         r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         r
     }
-    async fn search_r(State(f): St, Query(q): Query<Q>) -> Response {
-        run(f, move |f| search(f, &q.r, &q.q, &q.mode)).await
+    async fn search_r(State(a): St, Query(q): Query<Q>) -> Response {
+        run(a.f, move |f| search(f, &q.r, &q.q, &q.mode)).await
     }
-    async fn raw_r(State(f): St, Query(q): Query<Q>) -> Response {
-        match tokio::task::spawn_blocking(move || raw(&f, &q.r, &q.p)).await {
+    async fn raw_r(State(a): St, Query(q): Query<Q>) -> Response {
+        match tokio::task::spawn_blocking(move || raw(&a.f, &q.r, &q.p)).await {
             Ok(Ok((bytes, mime))) => {
                 let mut r = bytes.into_response();
                 let h = r.headers_mut();
@@ -746,10 +822,14 @@ impl Module for FilesModule {
     fn pages(&self) -> &'static [&'static str] {
         &["files"]
     }
-    // no entities, no migrations, no MCP tools (ADR 0024 §4): read-only, login-only.
+    // no entities, no migrations, no MCP tools (ADR 0024 §4); saves journal into the kernel's undo log (ADR 0062).
     #[cfg(feature = "web")]
-    fn routes(&self, _host: Arc<tower_core::module::Host>) -> Option<axum::Router> {
-        Some(web::routes(Arc::new(Files::from_env())))
+    fn routes(&self, host: Arc<tower_core::module::Host>) -> Option<axum::Router> {
+        Some(web::routes(Arc::new(Files::from_env()), host.db.clone()))
+    }
+    /// The undo of a save resolves its target against the same configuration the routes use.
+    fn undo_hooks(&self) -> Vec<Arc<dyn UndoHook>> {
+        vec![Arc::new(FilesUndo { files: Arc::new(Files::from_env()) })]
     }
     fn ui_js(&self) -> Option<&'static str> {
         Some(include_str!("../ui/files.js"))
@@ -771,6 +851,13 @@ mod tests {
         if let Some(r) = tower_core::css_lint::report(FilesModule.id(), &tower_core::css_lint::lint_module(&FilesModule)) {
             panic!("UI lint (ADR 0060):\n{r}");
         }
+    }
+
+    /// An app database with the kernel's journal (`batches`, `audit_log`).
+    fn db() -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        tower_core::migrate(&c).unwrap();
+        c
     }
 
     fn fx() -> (tempfile::TempDir, Files) {
@@ -968,17 +1055,17 @@ mod tests {
         assert_eq!(sha.len(), 64);
 
         let want = "# Index — edited\n";
-        let out = write(&f, "vault", "index.md", want, &sha, "julian").unwrap();
+        let out = write(&f, &mut db(), "vault", "index.md", want, &sha, "julian").unwrap();
         assert_eq!(fs::read(d.path().join("v/index.md")).unwrap(), want.as_bytes());
         assert_eq!(out["sha"], sha_hex(want.as_bytes()));
         assert_eq!(out["size"], want.len() as u64);
         assert!(out["mtime"].is_number());
         // the answer is the base of the next save
         let twice = "# Index — edited twice\n";
-        assert!(write(&f, "vault", "index.md", twice, out["sha"].as_str().unwrap(), "julian").is_ok());
+        assert!(write(&f, &mut db(), "vault", "index.md", twice, out["sha"].as_str().unwrap(), "julian").is_ok());
 
         // a stale base (Obsidian / Syncthing / Hermes wrote meanwhile) never overwrites, and reports the new sha
-        match write(&f, "vault", "index.md", "lost edit\n", &sha, "julian").unwrap_err() {
+        match write(&f, &mut db(), "vault", "index.md", "lost edit\n", &sha, "julian").unwrap_err() {
             WriteErr::Conflict { sha: now, mtime } => {
                 assert_eq!(now, sha_hex(twice.as_bytes()));
                 assert!(mtime.is_some());
@@ -988,7 +1075,7 @@ mod tests {
         // a junk base is the same refusal
         assert!(
             matches!(
-                write(&f, "vault", "index.md", "x\n", &"0".repeat(64), "julian").unwrap_err(),
+                write(&f, &mut db(), "vault", "index.md", "x\n", &"0".repeat(64), "julian").unwrap_err(),
                 WriteErr::Conflict { sha: now, .. } if now == sha_hex(twice.as_bytes())
             ),
             "a base that never matched is a conflict too"
@@ -1018,7 +1105,7 @@ mod tests {
             ("nope", "index.md"),
         ] {
             assert_eq!(source(&f, r, p).unwrap_err(), NotFound, "source {r}:{p}");
-            assert_eq!(write(&f, r, p, "x\n", &base, "julian").unwrap_err(), WriteErr::NotFound, "write {r}:{p}");
+            assert_eq!(write(&f, &mut db(), r, p, "x\n", &base, "julian").unwrap_err(), WriteErr::NotFound, "write {r}:{p}");
         }
         // a refused write creates nothing and rewrites nothing
         assert!(!d.path().join("v/nope.md").exists());
@@ -1034,12 +1121,12 @@ mod tests {
         let (d, f) = fx();
         let s = source(&f, "vault", "alias.md").unwrap();
         assert_eq!(s["path"], "notes/a.md", "the canonical target");
-        write(&f, "vault", "alias.md", "alias target, edited\n", s["sha"].as_str().unwrap(), "julian").unwrap();
+        write(&f, &mut db(), "vault", "alias.md", "alias target, edited\n", s["sha"].as_str().unwrap(), "julian").unwrap();
         assert!(d.path().join("v/alias.md").symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(fs::read(d.path().join("v/notes/a.md")).unwrap(), b"alias target, edited\n");
 
         let s = source(&f, "vault", "exec.sh").unwrap();
-        write(&f, "vault", "exec.sh", "echo edited\n", s["sha"].as_str().unwrap(), "julian").unwrap();
+        write(&f, &mut db(), "vault", "exec.sh", "echo edited\n", s["sha"].as_str().unwrap(), "julian").unwrap();
         let mode = fs::metadata(d.path().join("v/exec.sh")).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o754, "the temp file takes the original mode before the rename");
     }
@@ -1050,7 +1137,7 @@ mod tests {
         let s = source(&f, "vault", "notes/a.md").unwrap();
         let big = "x".repeat(TEXT_MAX as usize + 1);
         assert_eq!(
-            write(&f, "vault", "notes/a.md", &big, s["sha"].as_str().unwrap(), "julian").unwrap_err(),
+            write(&f, &mut db(), "vault", "notes/a.md", &big, s["sha"].as_str().unwrap(), "julian").unwrap_err(),
             WriteErr::TooLarge
         );
         assert_eq!(fs::read(d.path().join("v/notes/a.md")).unwrap(), b"alias target\n");
@@ -1063,9 +1150,101 @@ mod tests {
         assert_eq!(s["eol"], "crlf");
         assert_eq!(source(&f, "vault", "notes/a.md").unwrap()["eol"], "lf");
         // the textarea hands back LF; the page converts back to what was on disk before saving
-        write(&f, "vault", "crlf.txt", "one\r\ntwo\r\nthree\r\n", s["sha"].as_str().unwrap(), "julian").unwrap();
+        write(&f, &mut db(), "vault", "crlf.txt", "one\r\ntwo\r\nthree\r\n", s["sha"].as_str().unwrap(), "julian").unwrap();
         assert_eq!(fs::read(d.path().join("v/crlf.txt")).unwrap(), b"one\r\ntwo\r\nthree\r\n");
         assert_eq!(source(&f, "vault", "crlf.txt").unwrap()["eol"], "crlf");
+    }
+
+    /// What `write::undo` does with the batch of one save: hand its entry to [`FilesUndo`] inside a transaction.
+    /// (Module hooks register once per process, so the hook is driven directly, with the test's own roots.)
+    fn undo_save(c: &mut rusqlite::Connection, f: Files, batch: i64) -> anyhow::Result<bool> {
+        let hook = FilesUndo { files: Arc::new(f) };
+        let tx = c.transaction()?;
+        let (row_id, action, field, old, new): (i64, String, Option<String>, String, String) = tx.query_row(
+            "SELECT row_id, action, field, old, new FROM audit_log WHERE batch_id = ? AND entity = ?",
+            rusqlite::params![batch, UNDO_ENTITY],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+        let e = AuditEntry { entity: UNDO_ENTITY.into(), row_id, action, field, old: serde_json::from_str(&old)?, new: serde_json::from_str(&new)? };
+        let ub = tower_core::write::new_batch(&tx, "julian", "undo")?;
+        let done = hook.revert(&tx, ub, "julian", &e)?;
+        tx.commit()?;
+        Ok(done)
+    }
+
+    #[test]
+    fn a_save_is_an_undo_step() {
+        let (d, f) = fx();
+        let mut c = db();
+        let s = source(&f, "vault", "alias.md").unwrap();
+        let out = write(&f, &mut c, "vault", "alias.md", "alias target, edited\n", s["sha"].as_str().unwrap(), "julian").unwrap();
+        let batch = out["batch"].as_i64().expect("the answer carries the batch");
+        let (field, actor): (String, String) =
+            c.query_row("SELECT a.field, b.actor FROM audit_log a JOIN batches b ON b.id = a.batch_id WHERE b.id = ?", [batch], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((field.as_str(), actor.as_str()), ("vault:notes/a.md", "julian"), "the canonical target, on the user's stack");
+        let f = fx_same(&d);
+        assert!(undo_save(&mut c, f, batch).unwrap());
+        assert_eq!(fs::read(d.path().join("v/notes/a.md")).unwrap(), b"alias target\n");
+        assert!(d.path().join("v/alias.md").symlink_metadata().unwrap().file_type().is_symlink(), "the symlink stays a symlink");
+        // the inverse is journaled into the undo batch
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM audit_log WHERE entity = ? AND batch_id != ?", rusqlite::params![UNDO_ENTITY, batch], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        // the overwrite of a conflict journals too: the server holds the bytes it replaced
+        fs::write(d.path().join("v/crlf.txt"), b"written by someone else\n").unwrap();
+        let f = fx_same(&d);
+        let disk = match write(&f, &mut c, "vault", "crlf.txt", "mine\n", &sha_hex(b"one\r\ntwo\r\n"), "julian").unwrap_err() {
+            WriteErr::Conflict { sha, .. } => sha,
+            other => panic!("expected conflict, got {other:?}"),
+        };
+        let b2 = write(&f, &mut c, "vault", "crlf.txt", "mine\n", &disk, "julian").unwrap()["batch"].as_i64().unwrap();
+        assert!(undo_save(&mut c, fx_same(&d), b2).unwrap());
+        assert_eq!(fs::read(d.path().join("v/crlf.txt")).unwrap(), b"written by someone else\n");
+    }
+
+    #[test]
+    fn undo_never_clobbers_a_later_change() {
+        let (d, f) = fx();
+        let mut c = db();
+        let s = source(&f, "vault", "index.md").unwrap();
+        let batch = write(&f, &mut c, "vault", "index.md", "saved\n", s["sha"].as_str().unwrap(), "julian").unwrap()["batch"].as_i64().unwrap();
+        fs::write(d.path().join("v/index.md"), b"Obsidian wrote this\n").unwrap();
+        let err = undo_save(&mut c, f, batch).unwrap_err().to_string();
+        assert!(err.contains("changed on disk"), "{err}");
+        assert_eq!(fs::read(d.path().join("v/index.md")).unwrap(), b"Obsidian wrote this\n");
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1, "a refused undo journals nothing");
+        // a file that is gone is refused the same way
+        fs::remove_file(d.path().join("v/index.md")).unwrap();
+        assert!(undo_save(&mut c, fx_same(&d), batch).is_err());
+        assert!(!d.path().join("v/index.md").exists(), "nothing is created");
+    }
+
+    #[test]
+    fn undo_re_resolves_the_target() {
+        let (d, f) = fx();
+        let mut c = db();
+        let s = source(&f, "vault", "notes/a.md").unwrap();
+        let batch = write(&f, &mut c, "vault", "notes/a.md", "edited\n", s["sha"].as_str().unwrap(), "julian").unwrap()["batch"].as_i64().unwrap();
+        // the root went read-only since the save: refused, file untouched
+        let spec = format!("vault={}", d.path().join("v").display());
+        let ro = Files::new(access::parse_roots(&spec), "", "");
+        assert!(undo_save(&mut c, ro, batch).unwrap_err().to_string().contains("not writable"));
+        assert_eq!(fs::read(d.path().join("v/notes/a.md")).unwrap(), b"edited\n");
+        // a forged entry pointing outside the root or at a blocked file is refused by the resolver
+        for field in ["vault:../out/secret.txt", "vault:outlink/secret.txt", "vault:.env", "hermes:config.yaml", "vault:/etc/passwd"] {
+            let sha = fs::read(d.path().join("out/secret.txt")).map(|b| sha_hex(&b)).unwrap();
+            let b = tower_core::write::new_batch(&c, "julian", "forged").unwrap();
+            tower_core::write::audit_pub(&c, b, "julian", UNDO_ENTITY, 0, "save", Some(field), &json!({"text": "pwned", "sha": "0"}), &json!({"sha": sha})).unwrap();
+            assert!(undo_save(&mut c, fx_same(&d), b).is_err(), "{field}");
+        }
+        assert_eq!(fs::read(d.path().join("out/secret.txt")).unwrap(), b"needle outside");
+        assert_eq!(fs::read(d.path().join("v/.env")).unwrap(), b"NEEDLE_SECRET=needle-in-env");
+    }
+
+    /// The fixture's roots again over an existing fixture dir (the hook takes its own `Files`).
+    fn fx_same(d: &tempfile::TempDir) -> Files {
+        let spec = format!("vault={},hermes={}", d.path().join("v").display(), d.path().join("h").display());
+        Files::new(access::parse_roots(&spec), "vault", "")
     }
 
     #[test]

@@ -72,7 +72,7 @@
   }
   async function mlDropOrphan(o) {
     if (!await ask(mlT('dropAsk', o.slug, o.keys), mlT('del'))) return;
-    try { await api(`${BASE}/kv/${encodeURIComponent(o.slug)}`, { method: 'DELETE' }); toast(mlT('dropped', o.slug), '', null, false); }
+    try { const r = await api(`${BASE}/kv/${encodeURIComponent(o.slug)}`, { method: 'DELETE' }); pushUndo(r.batch, mlT('dropped', o.slug)); }
     catch (e) { fail(e); }
     ML.shown = undefined; mlRoute();
   }
@@ -98,14 +98,16 @@
   /** What main.js's mount(root, ctx) gets. Kernel api() under the hood: CSRF handled, 401 → login. */
   function mlCtx(slug, root, cur) {
     const kvUrl = k => `${BASE}/kv/${slug}/${encodeURIComponent(k)}`;
+    // opts.undo = a label: the write is an undo step of the user (ADR 0062), offered in a toast and on Cmd+Z
+    const kvWrite = (k, opt, o) => api(kvUrl(k) + (o?.undo ? '?undo=true' : ''), opt).then(r => { if (o?.undo) pushUndo(r.batch, o.undo); return r; });
     return Object.freeze({
       slug, root,
       asset: p => asset(slug, p),
       api: (p, opt) => api(`${BASE}/x/${slug}${p}`, opt),
       kv: Object.freeze({
         get: async (k, fallback) => { try { return (await api(kvUrl(k))).value; } catch (e) { if (e.status === 404) return fallback; throw e; } },
-        put: (k, v) => api(kvUrl(k), { method: 'PUT', body: v ?? null }),
-        del: k => api(kvUrl(k), { method: 'DELETE' }).then(r => r.deleted),
+        put: (k, v, o) => kvWrite(k, { method: 'PUT', body: v ?? null }, o),
+        del: (k, o) => kvWrite(k, { method: 'DELETE' }, o).then(r => r.deleted),
         list: () => api(`${BASE}/kv/${slug}`).then(r => r.items),
       }),
       // registered after the experiment closed already (a late async mount): run at once
@@ -178,6 +180,12 @@
 
   // the kernel's own listener only calls show() when another page was open; switching list ↔ experiment is ours
   addEventListener('hashchange', () => { if (onPage() && isOurs()) mlRoute(); });
+  // an undo brought stored data back (e.g. a dropped orphan): the list redraws its orphan lines. An open experiment
+  // repaints itself — it can listen to 'ui:undone' (entity `_modlab_kv`) and remove the listener in its cleanup.
+  document.addEventListener('ui:undone', ev => {
+    if (!onPage() || ML.shown || !ev.detail?.entities?.includes('_modlab_kv')) return;
+    ML.shown = undefined; mlRoute();
+  });
   // another page took #view (header nav, ⌘O, Back): the experiment closes with it
   new MutationObserver(() => { if (ML.cur && !ML.cur.root.isConnected) { mlUnmount(); ML.shown = undefined; } })
     .observe(document.getElementById('view'), { childList: true });

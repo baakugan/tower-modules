@@ -496,6 +496,8 @@
         const d = await api('/api/m/lab/transform', { body });
         st.selected = d.run_id;
         await refresh();
+        const n = d.run_ids ? d.run_ids.length : 1;
+        pushUndo(d.batch, (n === 1 ? 'Gespiegelt' : n + ' Bilder gespiegelt') + (st.upload ? '' : ' (AD-' + nr + ')'));
       } catch (e) { fail(e); }
     }
     const mirrorBtns = () => [
@@ -599,11 +601,11 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Löscht …'; }
       tile?.classList.add('deleting');
       try {
-        await api('/api/m/lab/runs/' + id, { method: 'DELETE' });
+        const d = await api('/api/m/lab/runs/' + id, { method: 'DELETE' });
         st.runs = st.runs.filter(r => r.run_id !== id);
         if (st.selected === id) st.selected = null;
         paintStage(); paintQueue(); tick();
-        pushUndo(() => api('/api/m/lab/runs/' + id + '/restore', { body: {} }), 'Lauf #' + id + ' gelöscht');
+        pushUndo(d.batch, 'Lauf #' + id + ' gelöscht');
       } catch (e) {
         if (btn) { btn.disabled = false; btn.textContent = 'Löschen'; }
         tile?.classList.remove('deleting');
@@ -615,16 +617,14 @@
       const tile = btn?.closest('.lab-tile');
       if (btn) { btn.disabled = true; btn.textContent = 'Löscht …'; }
       tile?.classList.add('deleting');
-      let failed = null;
-      for (const r of runs) {
-        try { await api('/api/m/lab/runs/' + r.run_id, { method: 'DELETE' }); st.runs = st.runs.filter(x => x.run_id !== r.run_id); if (st.selected === r.run_id) st.selected = null; }
-        catch (e) { failed = e; }
-      }
-      if (failed) { tile?.classList.remove('deleting'); if (btn) { btn.disabled = false; btn.textContent = 'Löschen'; } fail(failed); }
-      else {
-        const gone = runs.map(r => r.run_id);
-        pushUndo(async () => { for (const rid of gone) await api('/api/m/lab/runs/' + rid + '/restore', { body: {} }); }, runs.length + ' Läufe gelöscht');
-      }
+      // one call, one undo step: either every run of the card goes or none (a running one refuses the whole call)
+      const gone = runs.map(r => r.run_id);
+      try {
+        const d = await api('/api/m/lab/delete-many', { body: { ids: gone } });
+        st.runs = st.runs.filter(x => !gone.includes(x.run_id));
+        if (gone.includes(st.selected)) st.selected = null;
+        pushUndo(d.batch, runs.length + ' Läufe gelöscht');
+      } catch (e) { tile?.classList.remove('deleting'); if (btn) { btn.disabled = false; btn.textContent = 'Löschen'; } fail(e); }
       paintStage(); paintQueue(); tick();
     }
     // several runs of one group → one batch (Undo restores all of them)
@@ -876,10 +876,14 @@
         if (st.selected != null && st.painted !== st.selected && st.runs.some(r => r.run_id === st.selected && r.status === 'done')) paintStage();
       } catch (e) { /* keep the last paint; next tick retries */ } finally { st.busy = false; }
     }
-    // Cmd/Ctrl+Z (app.js) undid something → reload the product's pictures and the queue
-    st.onUndone = async () => {
+    // Cmd/Ctrl+Z (app.js) undid something: the product's pictures (an apply / new product) and the queue (a run deleted,
+    // or mirrored — `_lab_runs`) repaint when the undo touched them
+    st.onUndone = async (ev) => {
       if (U !== st) return;
-      if (!st.upload) { try { const row2 = await api('/api/rows/products/' + st.productId); st.images = row2.images || []; paintSources(); } catch (e) { /* best effort */ } }
+      const ents = ev.detail?.entities || [];
+      const pics = !st.upload && ents.includes('products');
+      if (!pics && !ents.includes('_lab_runs')) return;
+      if (pics) { try { const row2 = await api('/api/rows/products/' + st.productId); st.images = row2.images || []; paintSources(); } catch (e) { /* best effort */ } }
       refresh();
     };
     document.addEventListener('ui:undone', st.onUndone);

@@ -6,10 +6,11 @@
 
 use crate::newsletter::{self, Conflict};
 use anyhow::{Result, anyhow};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tower_core::now;
+use tower_core::undo::{AuditEntry, UndoHook};
 
 /// Seconds after its last save an edit row stops taking saves in place: the next save forks a new row.
 pub const FORK_AFTER_S: i64 = 30 * 60;
@@ -134,18 +135,74 @@ pub fn save(c: &Connection, id: i64, x: &Content) -> Result<DraftRow> {
     must(c, id)
 }
 
-/// Soft-delete a live row (undo: [`restore`]); rows deleted more than PURGE_DAYS ago are purged.
-pub fn delete(c: &Connection, id: i64) -> Result<()> {
-    anyhow::ensure!(c.execute("UPDATE mail_nl_draft SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL", params![id, now()])? == 1, "draft {id} not found");
-    let cutoff = (chrono::Local::now() - chrono::Duration::days(PURGE_DAYS)).format("%Y-%m-%dT%H:%M:%S").to_string();
-    c.execute("DELETE FROM mail_nl_draft WHERE deleted_at IS NOT NULL AND deleted_at < ?1", [cutoff])?;
-    Ok(())
+/// [`create`] as an undo step of `actor` (a deliberate copy or take-over, not the editor's first autosave): undo
+/// soft-deletes the new row. Returns the row and the batch.
+pub fn create_step(c: &mut Connection, from: Option<i64>, content: Option<Content>, actor: &str) -> Result<(DraftRow, Option<i64>)> {
+    let tx = c.transaction()?;
+    let d = create(&tx, from, content)?;
+    let b = life_step(&tx, actor, &format!("new draft #{}", d.id), d.id, Some(now()), None)?;
+    tx.commit()?;
+    Ok((d, b))
 }
 
-/// Undo a delete.
-pub fn restore(c: &Connection, id: i64) -> Result<DraftRow> {
-    c.execute("UPDATE mail_nl_draft SET deleted_at = NULL WHERE id = ?1", [id])?;
-    must(c, id)
+/// Soft-delete a live row as an undo step of `actor` (undo restores it); rows deleted more than PURGE_DAYS ago are
+/// purged. Returns the batch.
+pub fn delete(c: &mut Connection, id: i64, actor: &str) -> Result<Option<i64>> {
+    let tx = c.transaction()?;
+    let at = now();
+    anyhow::ensure!(tx.execute("UPDATE mail_nl_draft SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL", params![id, at])? == 1, "draft {id} not found");
+    let b = life_step(&tx, actor, &format!("delete draft #{id}"), id, None, Some(at))?;
+    let cutoff = (chrono::Local::now() - chrono::Duration::days(PURGE_DAYS)).format("%Y-%m-%dT%H:%M:%S").to_string();
+    tx.execute("DELETE FROM mail_nl_draft WHERE deleted_at IS NOT NULL AND deleted_at < ?1", [cutoff])?;
+    tx.commit()?;
+    Ok(b)
+}
+
+/// Bring a deleted row back, as an undo step of `actor` (undo deletes it again). Returns the row and the batch (None
+/// when it was live already).
+pub fn restore(c: &mut Connection, id: i64, actor: &str) -> Result<(DraftRow, Option<i64>)> {
+    let tx = c.transaction()?;
+    let was: Option<String> = tx.query_row("SELECT deleted_at FROM mail_nl_draft WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
+    tx.execute("UPDATE mail_nl_draft SET deleted_at = NULL WHERE id = ?1", [id])?;
+    let d = must(&tx, id)?;
+    let b = life_step(&tx, actor, &format!("restore draft #{id}"), id, was, None)?;
+    tx.commit()?;
+    Ok((d, b))
+}
+
+// ── undo (ADR 0062) ────────────────────────────────────────────────────────────────────────────
+
+/// Pseudo-entity of a draft's life: create, delete and restore are undo steps; an entry's `old`/`new` is the row's
+/// `deleted_at` (null = live).
+pub const UNDO_ENTITY: &str = "_mail_nl_draft";
+
+fn life_step(c: &Connection, actor: &str, label: &str, id: i64, old: Option<String>, new: Option<String>) -> Result<Option<i64>> {
+    tower_core::undo::step(c, actor, label, UNDO_ENTITY, id, "life", None, &json!(old), &json!(new), false)
+}
+
+/// Undo of a draft step puts back only whether the row is live, never subject or text: the editor saves into the
+/// working copy in place without a step (the textarea's own undo covers typing), so putting a whole row back would
+/// throw away what was typed since. A row undone into the trash gets a fresh `deleted_at`, so it keeps the full
+/// PURGE_DAYS.
+pub struct Life;
+
+impl UndoHook for Life {
+    fn entity(&self) -> &'static str {
+        UNDO_ENTITY
+    }
+
+    fn revert(&self, tx: &Transaction, batch: i64, actor: &str, e: &AuditEntry) -> Result<bool> {
+        let Some(cur) = tx.query_row("SELECT deleted_at FROM mail_nl_draft WHERE id = ?1", [e.row_id], |r| r.get::<_, Option<String>>(0)).optional()? else {
+            return Ok(false); // purged
+        };
+        let want = (!e.old.is_null()).then(now);
+        if cur.is_some() == want.is_some() {
+            return Ok(false);
+        }
+        tx.execute("UPDATE mail_nl_draft SET deleted_at = ?2 WHERE id = ?1", params![e.row_id, want])?;
+        tower_core::write::audit_pub(tx, batch, actor, UNDO_ENTITY, e.row_id, "life", None, &json!(cur), &json!(want))?;
+        Ok(true)
+    }
 }
 
 /// The page's list: live rows, last changed first — `{drafts: [row + working], total, working_id}`.
@@ -198,10 +255,10 @@ mod tests {
         assert_eq!(t.db.read(|c| get(c, w.id)).unwrap().unwrap().text, "Neu");
         assert_eq!(t.db.read(working).unwrap().unwrap().id, f.id);
         assert_eq!(t.db.read(|c| get(c, wid)).unwrap().unwrap().text, "Text", "writer rows never change");
-        t.db.write(|c| delete(c, wid)).unwrap();
+        t.db.write(|c| delete(c, wid, "philip")).unwrap();
         assert!(t.db.read(|c| get(c, wid)).unwrap().is_none());
         assert_eq!(t.db.read(|c| list(c, 30, 0)).unwrap()["total"].as_i64(), Some(2));
-        t.db.write(|c| restore(c, wid)).unwrap();
+        t.db.write(|c| restore(c, wid, "philip")).unwrap();
         let l = t.db.read(|c| list(c, 30, 0)).unwrap();
         assert_eq!((l["total"].as_i64(), l["working_id"].as_i64(), l["drafts"][0]["working"].as_bool()), (Some(3), Some(f.id), Some(true)));
         assert!(t.db.write(|c| create(c, None, Some(Content { featured: vec![1; 9], ..Default::default() }))).is_err());
