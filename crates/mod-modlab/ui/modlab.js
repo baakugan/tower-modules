@@ -168,7 +168,7 @@
   }
   function mlShow() {
     if (S.detail || $('#detail').classList.contains('open')) hideDetail();
-    S.review = true; S.page = 'modlab'; S.start = false; S.hist = false; S.doc = null; renderSide();
+    S.review = true; S.page = 'modlab'; S.start = false; S.doc = null; renderSide();
     if (!isOurs()) pageHash('#modlab');
     $('#title').title = ''; $('#tabs').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
     ML.shown = undefined;   // the kernel calls show() when the page is (re)entered: always draw it fresh
