@@ -226,7 +226,8 @@ pub fn run_custom(db: &Db, inst: &MailInstance, transport: &dyn Transport, ids: 
     res
 }
 
-/// What a test mail renders: a queue row (its content, never its recipients), or a template with sample values.
+/// What a test mail renders: a queue row (its content and files, never its recipients), or a template with sample
+/// values.
 #[derive(Debug, Clone, Default)]
 pub struct TestReq {
     pub to: String,
@@ -237,7 +238,8 @@ pub struct TestReq {
 }
 
 /// Send exactly ONE mail to `to` — never to a row's real to/cc/bcc. `[TEST]` subject, no ledger, no state
-/// change. The address is remembered as the next default.
+/// change; the row's attachments ride along, so the copy shows what the recipient gets. The address is
+/// remembered as the next default.
 pub fn send_test(db: &Db, inst: &MailInstance, transport: &dyn Transport, req: &TestReq) -> Result<Value> {
     let to = req.to.trim().to_string();
     anyhow::ensure!(render::valid_addr(&to), "invalid test address: {to:?}");
@@ -247,7 +249,6 @@ pub fn send_test(db: &Db, inst: &MailInstance, transport: &dyn Transport, req: &
             let mut m = db.read(|c| store::get_mail(c, id))?.ok_or_else(|| anyhow!("no mail with id {id:?} (not found)"))?;
             m.cc = None;
             m.bcc = None;
-            m.attachments.clear();
             m
         }
         None => {
@@ -462,6 +463,20 @@ pub(crate) mod tests {
         send_test(&t.db, &z, &f, &TestReq { to: "me@example.com".into(), template: Some("default".into()), ..Default::default() }).unwrap();
         assert!(f.sent.lock().unwrap()[1].text.contains("[gutschein]"));
         assert!(send_test(&t.db, &z, &f, &TestReq { to: "me@example.com\r\nBcc: x@y.de".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn test_mail_carries_the_rows_attachments() {
+        let z = live();
+        let t = setup(&z);
+        let pdf = t.dir.join("Anlage.pdf");
+        std::fs::write(&pdf, b"PDF").unwrap();
+        t.db.write(|c| store::add_mails(c, &z, &json!([{"id": "a1", "to": "anna@example.com", "cc": "c@example.com", "placeholders": {"gutschein": "ZW-1"}, "attachments": [pdf.to_string_lossy()]}]), None)).unwrap();
+        let f = FakeTransport::new();
+        send_test(&t.db, &z, &f, &TestReq { to: "me@example.com".into(), id: Some("a1".into()), ..Default::default() }).unwrap();
+        let m = f.sent.lock().unwrap()[0].clone();
+        assert_eq!((m.to.as_str(), m.cc.len()), ("me@example.com", 0));
+        assert_eq!(m.attachments.iter().map(|a| (a.filename.as_str(), a.content.as_slice(), a.content_id.is_none())).collect::<Vec<_>>(), vec![("Anlage.pdf", &b"PDF"[..], true)]);
     }
 
     #[test]
