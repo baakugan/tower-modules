@@ -45,7 +45,7 @@ fn def_send() -> Value {
            "inputSchema": obj(json!({"ids": {"type": "array", "items": {"type": "string"}}, "digests": {"type": "object", "additionalProperties": {"type": "string"}}}), &["ids", "digests"])})
 }
 fn def_test() -> Value {
-    json!({"name": "mail_test", "description": "Send ONE test mail ([TEST] subject) to the given address only — a queued mail's content (id) or a template with sample values. No ledger, no state change.",
+    json!({"name": "mail_test", "description": "Send ONE test mail ([TEST] subject) to the given address only — a queued mail's content and attachments (id; never its cc/bcc) or a template with sample values. No ledger, no state change.",
            "inputSchema": obj(json!({"to": {"type": "string"}, "id": {"type": "string"}, "template": {"type": "string"}, "name": {"type": "string"}, "identity": {"type": "string"}}), &["to"])})
 }
 fn def_status() -> Value {
