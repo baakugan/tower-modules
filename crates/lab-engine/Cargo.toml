@@ -1,0 +1,18 @@
+[package]
+name = "lab-engine"
+edition.workspace = true
+version.workspace = true
+description = "Machine-wide image lab engine: wire types + async client (lib) and the tower-labd daemon (one worker, adapters, recipes as data, residency lease, memory guard)"
+
+[lib]
+name = "lab_engine"
+
+[features]
+default = ["client"]
+# the async HTTP client of the app frontends
+client = ["dep:reqwest"]
+
+[dependencies]
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
