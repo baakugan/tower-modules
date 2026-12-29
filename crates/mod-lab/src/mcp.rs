@@ -1,32 +1,48 @@
-//! The five MCP tools of Image Lab. Definitions in English (agents read them), user-facing error text
-//! in German. `lab_generate` only queues: the run itself belongs to the server's background worker, so
-//! a tool call never waits for the GPU and never touches ComfyUI.
+//! The Image Lab MCP tools, on any subject row of this app. Definitions in English (agents read them).
+//! `lab_generate` only queues at the machine-wide lab engine: a tool call never waits for the GPU.
 
 use anyhow::{Result, anyhow};
-use serde_json::{Value, json};
+use lab_engine::wire::RunQuery;
+use serde_json::{Map, Value, json};
 use tower_core::module::{McpTool, ToolCtx};
 
-use crate::runs::{self, NewRun};
+use crate::apply::{self, As};
+use crate::runs::{self, Sources};
+use crate::{Caller, block, instance, lab_err, subjects};
 
-/// Same wording everywhere: without the worker there is nothing that would pick the run up.
-fn worker_down() -> anyhow::Error {
-    anyhow!("Image Lab ist aus (kein laufender Lab-Worker auf dem zwerk-Server)")
-}
+/// The run parameters an agent may pass at the top level (they all land in `params`).
+const PARAM_KEYS: &[&str] = &["prompt", "target", "value", "extra", "hex", "steps", "seed", "bbox", "no_wheels", "mirror_clean", "directions", "target_px", "post"];
 
-fn art_arg(a: &Value) -> Result<i64> {
-    if let Some(n) = a["artikel_no"].as_i64() {
-        return Ok(n);
+fn ids_arg(a: &Value) -> Result<Vec<i64>> {
+    if let Some(id) = a["run_id"].as_i64() {
+        return Ok(vec![id]);
     }
-    let s = a["artikel_no"].as_str().ok_or_else(|| anyhow!("artikel_no (integer or \"AD-123\") required"))?;
-    s.trim()
-        .trim_start_matches("AD-")
-        .trim_start_matches("ad-")
-        .parse::<i64>()
-        .map_err(|_| anyhow!("artikel_no must be a number or \"AD-<number>\", not '{s}'"))
+    let v = a["run_ids"].as_array().ok_or_else(|| anyhow!("run_ids (array of integers) required"))?;
+    v.iter().map(|x| x.as_i64().ok_or_else(|| anyhow!("run_ids must be integers"))).collect()
 }
 
-fn opt_str(a: &Value, k: &str) -> Option<String> {
-    a[k].as_str().map(|s| s.to_string()).filter(|s| !s.trim().is_empty())
+fn generate(c: &ToolCtx, a: &Value) -> Result<Value> {
+    let inst = instance()?;
+    let tool = a["tool"].as_str().ok_or_else(|| anyhow!("tool required (see lab_engines)"))?.to_string();
+    let subject = match a.get("subject").filter(|v| !v.is_null()) {
+        Some(s) => Some(subjects::subject_arg(inst.app, s)?),
+        None => None,
+    };
+    let mut images: Vec<i64> = a["images"].as_array().map(|v| v.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    if let Some(i) = a["image"].as_i64() {
+        images = vec![i];
+    }
+    let src = Sources { subject, images, upload: a["upload_sha"].as_str().map(String::from), from_run: a["from_run"].as_i64() };
+    let mut params: Map<String, Value> = a["params"].as_object().cloned().unwrap_or_default();
+    for k in PARAM_KEYS {
+        if let Some(v) = a.get(*k).filter(|v| !v.is_null()) {
+            params.insert((*k).to_string(), v.clone());
+        }
+    }
+    let req = runs::RunReq { src, tool, engine: a["engine"].as_str().map(String::from), params };
+    let created = block(runs::create(c.db, c.data, inst, Caller::mcp(c.actor), req))?;
+    Ok(json!({"run_ids": created.run_ids, "group": created.group, "position": created.position,
+              "note": "asynchronous: lab_run {run_id} shows the status; a run takes 1-3 min"}))
 }
 
 pub fn tools() -> Vec<McpTool> {
@@ -36,74 +52,46 @@ pub fn tools() -> Vec<McpTool> {
             writer: true,
             def: || {
                 json!({"name": "lab_generate",
-                     "description": "Queue one Image Lab job (FLUX 3 Image Klein on the local GPU via ComfyUI) for a product: tool 'freisteller' = cut-out (product on pure white), 'bearbeiten' = apply the given prompt to the picture, 'umfaerben' = recolour one region (target) to hex/value. Asynchronous: returns a run_id at once; a run takes 1-3 min (local model unload + engine start). Never mutates product images — use lab_apply / lab_new_product afterwards. Agents running ON the local chat model must not poll lab_run in a loop (each run unloads the local model).",
-                     "inputSchema": {"type": "object",
+                    "description": "Queue an Image Lab job at the machine-wide lab engine on a picture of any row of this app (an entity with images), an uploaded file, or a finished run. Tools (see lab_engines): 'freisteller' = cut-out on pure white, 'bearbeiten' = apply the prompt to the picture, 'umfaerben' = recolour one region (target) to hex/value, 'factorize' = 3D model to sprites. Several images = one run each, one group. Asynchronous: returns run_ids at once; a run takes 1-3 min (local model unload + engine start). Never changes the row — use lab_apply / lab_action afterwards. Agents running ON the local chat model must not poll lab_run in a loop (each run unloads the local model).",
+                    "inputSchema": {"type": "object",
                         "properties": {
-                            "artikel_no": {"anyOf": [{"type": "integer"}, {"type": "string"}], "description": "Artikel-Nr. of the product: 1737 or \"AD-1737\""},
-                            "tool": {"type": "string", "enum": ["freisteller", "bearbeiten", "umfaerben"]},
-                            "image": {"type": "integer", "description": "Which product image is the source (0 = cover, default 0)"},
-                            "prompt": {"type": "string", "description": "tool=bearbeiten: what to change, in the model's words"},
+                            "subject": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"entity": {"type": "string"}, "row": {"type": "integer"}}, "required": ["entity", "row"]}],
+                                        "description": "the row: a token \"@<app>/<entity>:<id>\" of this app, or {entity, row}"},
+                            "image": {"type": "integer", "description": "picture position on the row (0 = cover, default 0)"},
+                            "images": {"type": "array", "items": {"type": "integer"}, "description": "several picture positions: one run each, one group"},
+                            "upload_sha": {"type": "string", "description": "a file of this app's store by sha256 instead of a row picture"},
+                            "tool": {"type": "string"},
+                            "engine": {"type": "string", "description": "optional; default = the tool's configured engine"},
+                            "prompt": {"type": "string", "description": "tool=bearbeiten: what to change; freisteller + from_run + bbox: note on what is wrong there"},
                             "target": {"type": "string", "description": "tool=umfaerben: which region to recolour, e.g. \"the desk top\""},
-                            "value": {"type": "string", "description": "tool=umfaerben: the colour as a word (optional; hex is used when absent)"},
-                            "extra": {"type": "string", "description": "tool=umfaerben: extra instruction appended verbatim to the recolor prompt"},
-                            "hex": {"type": "string", "description": "tool=umfaerben: swatch as #rrggbb, e.g. #8a9a5b"},
-                            "seed": {"type": "integer", "description": "reproducible output; a random one is picked when absent"},
+                            "value": {"type": "string", "description": "tool=umfaerben: the colour as a word (optional when hex is given)"},
+                            "hex": {"type": "string", "description": "tool=umfaerben: swatch as #rrggbb"},
+                            "extra": {"type": "string", "description": "tool=umfaerben: extra instruction appended to the recolor prompt"},
+                            "seed": {"type": "integer"},
                             "steps": {"type": "integer", "description": "1-60, default 16"},
-                            "bbox": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4,
-                                     "description": "optional region [top, left, bottom, right] on a 0-1000 grid of the picture; bearbeiten/umfaerben act there (colour with hex never changes pixels outside it)"},
-                            "no_wheels": {"type": "boolean", "description": "tool=freisteller: the product has no wheels of its own — every caster under it belongs to a hidden transport dolly and is removed (default false: built-in casters stay)"},
-                            "mirror_clean": {"type": "boolean", "description": "tool=freisteller: mirrors / mirrored glass on the product reflect an empty white-grey studio instead of the photo shoot (camera, tripod, lights); tint and frame stay (default false)"},
-                            "from_run": {"type": "integer", "description": "Nachbessern: a finished run_id of the same product whose OUTPUT is the source (instead of image). With bbox, only the box is re-rendered — every pixel outside it stays exactly as in that run. tool freisteller + bbox: the box marks where the cut-out failed; prompt = optional note on what is wrong there"}},
-                        "required": ["artikel_no", "tool"]}})
+                            "bbox": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "optional region [top, left, bottom, right] on a 0-1000 grid of the picture"},
+                            "no_wheels": {"type": "boolean", "description": "tool=freisteller: casters under the object belong to a hidden dolly and are removed"},
+                            "mirror_clean": {"type": "boolean", "description": "tool=freisteller: mirrors reflect an empty white studio instead of the shoot"},
+                            "from_run": {"type": "integer", "description": "Nachbessern: a finished run of this app whose OUTPUT is the source; with bbox only the box is re-rendered"},
+                            "params": {"type": "object", "description": "further tool parameters (directions, target_px, post for factorize)"}},
+                        "required": ["tool"]}})
             },
-            call: |c: &ToolCtx, a: &Value| {
-                if !runs::worker_alive(c.db)? {
-                    return Err(worker_down());
-                }
-                let tool = a["tool"].as_str().ok_or_else(|| anyhow!("tool (freisteller | bearbeiten | umfaerben) required"))?;
-                let req = NewRun {
-                    artikel_no: art_arg(a)?,
-                    tool: tool.to_string(),
-                    image: a["image"].as_i64().unwrap_or(0),
-                    prompt: opt_str(a, "prompt"),
-                    target: opt_str(a, "target"),
-                    value: opt_str(a, "value"),
-                    extra: opt_str(a, "extra"),
-                    hex: opt_str(a, "hex"),
-                    steps: a["steps"].as_u64().map(|s| s as u32),
-                    seed: a["seed"].as_u64(),
-                    bbox: a["bbox"].as_array().map(|v| v.iter().filter_map(Value::as_i64).collect()),
-                    upload_sha: None, // an HTTP upload picks this; the MCP tool only knows product images
-                    from_run: a["from_run"].as_i64(),
-                    group: None,
-                    no_wheels: a["no_wheels"].as_bool().unwrap_or(false),
-                    mirror_clean: a["mirror_clean"].as_bool().unwrap_or(false),
-                    directions: a["directions"].as_i64(),
-                    target_px: a["target_px"].as_i64(),
-                    post: opt_str(a, "post"),
-                    app: None,
-                };
-                let (run_id, queue_position) = runs::enqueue(c.db, &req, c.actor)?;
-                Ok(json!({"run_id": run_id, "queue_position": queue_position,
-                          "note": "asynchron: lab_run {run_id} zeigt Status; ein Lauf dauert 1–3 min"}))
-            },
+            call: generate,
         },
         McpTool {
             name: "lab_run",
             writer: false,
             def: || {
                 json!({"name": "lab_run",
-                     "description": "One Image Lab run by run_id: status (pending/running/done/error/cancelled), phase, error, and output_path once done. Read it once after the run should be over — do not poll in a loop (each generation competes with the local chat model for the GPU).",
-                     "inputSchema": {"type": "object", "properties": {"run_id": {"type": "integer"}}, "required": ["run_id"]}})
+                    "description": "One Image Lab run by run_id: status (pending/running/done/error/cancelled), phase and error as {code, args}, outputs once done. Read it once after the run should be over — do not poll in a loop (each generation competes with the local chat model for the GPU).",
+                    "inputSchema": {"type": "object", "properties": {"run_id": {"type": "integer"}}, "required": ["run_id"]}})
             },
-            call: |c: &ToolCtx, a: &Value| {
+            call: |_c: &ToolCtx, a: &Value| {
+                let inst = instance()?;
                 let id = a["run_id"].as_i64().ok_or_else(|| anyhow!("run_id (integer) required"))?;
-                let mut run = runs::get_run(c.db, id)?;
-                if run["status"] == "done" {
-                    let p = run["output_path"].as_str().map(|s| s.to_string()).unwrap_or_else(|| runs::output_path(c.data, id).display().to_string());
-                    run["output_path"] = json!(p);
-                }
-                Ok(run)
+                let mut run = block(inst.client().get(id)).map_err(lab_err)?;
+                runs::mark(inst.app, &mut run);
+                Ok(serde_json::to_value(run)?)
             },
         },
         McpTool {
@@ -111,44 +99,70 @@ pub fn tools() -> Vec<McpTool> {
             writer: false,
             def: || {
                 json!({"name": "lab_runs",
-                     "description": "The last 20 Image Lab runs (newest first), optionally only one product's by artikel_no.",
-                     "inputSchema": {"type": "object", "properties": {"artikel_no": {"anyOf": [{"type": "integer"}, {"type": "string"}]}}}})
+                    "description": "Image Lab runs, newest first: this app's (default) or every app's (all_apps; other apps' runs are view-only here), optionally of one subject row or one entity.",
+                    "inputSchema": {"type": "object", "properties": {
+                        "subject": {"anyOf": [{"type": "string"}, {"type": "object"}], "description": "token \"@<app>/<entity>:<id>\" or {entity, row}"},
+                        "entity": {"type": "string"},
+                        "all_apps": {"type": "boolean"},
+                        "limit": {"type": "integer", "description": "default 20, max 100"}}}})
             },
-            call: |c: &ToolCtx, a: &Value| {
-                let art = if a.get("artikel_no").is_some() { Some(art_arg(a)?) } else { None };
-                Ok(json!({"runs": runs::list_runs(c.db, art, 20)?}))
+            call: |_c: &ToolCtx, a: &Value| {
+                let inst = instance()?;
+                let mut q = RunQuery { limit: Some(a["limit"].as_i64().unwrap_or(20).clamp(1, 100)), entity: a["entity"].as_str().map(String::from), ..Default::default() };
+                if let Some(s) = a.get("subject").filter(|v| !v.is_null()) {
+                    let (e, row) = subjects::subject_arg(inst.app, s)?;
+                    q.entity = Some(e);
+                    q.row = Some(row);
+                }
+                let l = block(runs::list(&inst.client(), inst.app, q, a["all_apps"].as_bool().unwrap_or(false)))?;
+                Ok(serde_json::to_value(l)?)
             },
+        },
+        McpTool {
+            name: "lab_engines",
+            writer: false,
+            def: || {
+                json!({"name": "lab_engines",
+                    "description": "The lab engine's tools (id, input kind, params, engines, default engine) and engines (adapter, recipe, enabled, missing model files).",
+                    "inputSchema": {"type": "object", "properties": {}}})
+            },
+            call: |_c: &ToolCtx, _a: &Value| Ok(serde_json::to_value(block(instance()?.client().engines()).map_err(lab_err)?)?),
         },
         McpTool {
             name: "lab_apply",
             writer: true,
             def: || {
                 json!({"name": "lab_apply",
-                     "description": "Attach a finished Image Lab output to its product as a new image (stored as JPEG, alpha flattened on white): as='replace' REPLACES the product image the run was made from in place (same position; the old file stays in the store and Undo restores it; refused when the source was an upload that is no product image), as='cover' replaces image 1 the same way, as='append' adds it last. No image row is deleted. One undo batch; returns {batch, product_id, file}. Läuft nur bei Läufen mit Produkt als Gegenstand — ein Upload-Lauf antwortet mit dem Hinweis auf die Ausgabedatei (Download).",
-                     "inputSchema": {"type": "object",
-                        "properties": {"run_id": {"type": "integer"}, "as": {"type": "string", "enum": ["replace", "cover", "append"]}},
-                        "required": ["run_id", "as"]}})
+                    "description": "Put finished Image Lab results onto their subject row (all runs must share one row; stored as JPEG, alpha flattened on white): as='replace' swaps the picture each run was made from in place (same position; the old file stays and Undo restores it; refused with source_changed when that picture is no longer on the row), as='append' adds them last. A row without an image strip gets them as documents. One undo batch; returns {entity, id, batch, files}.",
+                    "inputSchema": {"type": "object",
+                        "properties": {"run_ids": {"type": "array", "items": {"type": "integer"}}, "as": {"type": "string", "enum": ["replace", "append"]}},
+                        "required": ["run_ids", "as"]}})
             },
             call: |c: &ToolCtx, a: &Value| {
-                let id = a["run_id"].as_i64().ok_or_else(|| anyhow!("run_id (integer) required"))?;
-                let as_ = a["as"].as_str().ok_or_else(|| anyhow!("as (replace | cover | append) required"))?;
-                runs::apply(c.db, c.data, id, as_, c.actor)
+                let inst = instance()?;
+                let as_ = As::parse(a["as"].as_str().ok_or_else(|| anyhow!("as (replace | append) required"))?)?;
+                let fetched = block(runs::fetch(inst, &ids_arg(a)?))?;
+                apply::apply(c.db, c.data, &runs::outs(inst.app, fetched)?, as_, Caller::mcp(c.actor))
             },
         },
         McpTool {
-            name: "lab_new_product",
+            name: "lab_action",
             writer: true,
             def: || {
-                json!({"name": "lab_new_product",
-                     "description": "Create a colour-variant product from a finished Image Lab run: a new AD number, the output picture as its cover, and the parent's design fields copied (category, style, material, dimensions, weight, designer, manufacturer, origin, state, kind, description, extra_info, price, uvp, compare_price). Deliberately NOT copied: EK, Bestand, Shop/location, Progress, upload dates, Color, EN/SEO texts, Label, reserved, Notion/Shopify links. One undo batch. Läuft nur bei Läufen mit Produkt als Gegenstand — ein Upload-Lauf antwortet mit dem Hinweis auf die Ausgabedatei (Download).",
-                     "inputSchema": {"type": "object",
-                        "properties": {"run_id": {"type": "integer"},
-                                       "name": {"type": "string", "description": "optional; default \"<parent> – Farbvariante <hex>\""}},
-                        "required": ["run_id"]}})
+                json!({"name": "lab_action",
+                    "description": "Run an action this app registers on finished Image Lab results of one entity and tool (e.g. a new row made from the result). Returns what the action made, incl. {entity, id, batch}. Which actions exist (and their tools): GET /api/m/lab/meta, or the error names them.",
+                    "inputSchema": {"type": "object",
+                        "properties": {"run_id": {"type": "integer"}, "action": {"type": "string"},
+                            "args": {"type": "object", "description": "the action's own arguments (optional)"}},
+                        "required": ["run_id", "action"]}})
             },
             call: |c: &ToolCtx, a: &Value| {
+                let inst = instance()?;
                 let id = a["run_id"].as_i64().ok_or_else(|| anyhow!("run_id (integer) required"))?;
-                runs::new_product(c.db, c.data, id, opt_str(a, "name").as_deref(), c.actor)
+                let name = a["action"].as_str().ok_or_else(|| anyhow!("action required"))?;
+                let out = runs::outs(inst.app, block(runs::fetch(inst, &[id]))?)?.pop().expect("one run");
+                let args = a.get("args").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!({}));
+                inst.run_action(c.db, c.data, Caller::mcp(c.actor), name, &out, &args)
             },
         },
     ]

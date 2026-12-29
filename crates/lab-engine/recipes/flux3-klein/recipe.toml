@@ -1,0 +1,70 @@
+# FLUX 3 Image Klein (distilled) on ComfyUI — ported from Comfy's template
+# `image_flux3_klein_distilled_image_edit.json` and proved on 2026-11-13. A new model = a new recipe dir like this
+# one + one engines.toml line + its own golden files.
+#
+# Two prompt paths: `upsampled` (the prompt upsampler sees the photo and writes the full caption Klein was trained
+# on) and `marked` (hex recolour: a verbatim caption paints the region magenta, the custom node
+# TriebwerkMagentaRecolor recolours the ORIGINAL pixels in Lab space and clips its mask to the box).
+# Golden graphs: `golden/klein_nobg.json`, `golden/klein_color.json` (test `recipe_golden`). The SaveImage prefix
+# stays as proved, so the goldens are byte-identical to the ones the engine ran.
+id = "flux3-klein"
+version = "2026-11-13"
+adapter = "comfyui"
+tools = ["freisteller", "bearbeiten", "umfaerben"]
+# distilled Klein: BFL's default sampling; a run may ask for 1..=max_steps
+default_steps = 16
+max_steps = 60
+prompts = "prompts.toml"
+# custom nodes the graphs use (ComfyUI `custom_nodes/<dir>`, kept outside git)
+custom_nodes = ["triebwerk_recolor"]
+
+# model files by ComfyUI model folder (searched in `<comfy_dir>/models/<dir>` and every `extra_model_paths.yaml`
+# entry). Peak 15.8 GB VRAM / ~31 GB RSS measured on a 16 GB card.
+[[models]]
+dir = "diffusion_models"
+file = "flux3-image-klein-bf16.safetensors"
+
+[[models]]
+dir = "text_encoders"
+file = "qwen3vl_4b_bf16.safetensors"
+
+[[models]]
+dir = "text_encoders"
+file = "qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors"
+
+[[models]]
+dir = "vae"
+file = "flux2-vae.safetensors"
+
+# Values a binding may name besides the run's own (upload, prompt, seed, steps, hex, box_csv).
+[vars.system_prompt]
+# BFL's upsampler system prompts (`flux-3-image-klein-pup/system_prompts.json`, verbatim)
+file = "system_prompts.json"
+key = "i2i"
+
+# The first graph whose `tools` and `requires` match is used. A binding sets `node/inputs/key` to the named value;
+# a value the run does not have (null) removes the key.
+[[graphs]]
+id = "marked"
+file = "graph-marked.json"
+tools = ["umfaerben"]
+requires = ["hex"]
+
+[graphs.bind]
+"9/inputs/image" = "upload"
+"7/inputs/seed" = "seed"
+"7/inputs/steps" = "steps"
+"4/inputs/text" = "prompt"
+"12/inputs/hex" = "hex"
+"12/inputs/box" = "box_csv"
+
+[[graphs]]
+id = "upsampled"
+file = "graph-upsampled.json"
+
+[graphs.bind]
+"9/inputs/image" = "upload"
+"7/inputs/seed" = "seed"
+"7/inputs/steps" = "steps"
+"21/inputs/prompt" = "prompt"
+"21/inputs/system_prompt" = "system_prompt"

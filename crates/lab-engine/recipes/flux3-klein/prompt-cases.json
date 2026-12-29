@@ -1,0 +1,2600 @@
+[
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": false,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": true,
+    "no_wheels": true,
+    "prompt": null,
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). This product has NO wheels or casters of its own: every wheel, caster or roller visible under or beside it belongs to a transport dolly or rolling board hidden beneath it, and is removed together with that board, as is every other aid it stands on (blocks, blankets, straps, stands). The product's base, plinth or feet then end in a clean, straight lower edge in the product's own material and style, standing directly on the white; continue any part the aid hid plainly. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No wheels, no casters, no shadow, no floor, no floor reflection. Every mirror and mirrored glass surface of the product, including small mirrored niches, drawers, compartments and back panels, keeps its glass, frame and tint, but no longer reflects anything of the photo studio: no people, cameras, tripods, lights, umbrellas, softboxes, quilted moving blankets or padded panels, furniture, walls or room. Those patterns are reflections, not part of the product. Above all, cut out every camera and tripod reflected in any mirror (often a dark silhouette with a lens and thin legs in the middle or lower part of the glass), and every light stand or tripod leg: none of them may remain, not even as a faint shape or dark spot. Render every such mirror as if the product stood alone in an endless, evenly lit white studio: a smooth, soft gradient from white to light grey through the mirror's own tint, with only the product's own parts (shelves, rails, glasses) mirrored in it."
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "the dolly under the left foot.",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "the dolly under the left foot.",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        322,
+        0,
+        548,
+        1000
+      ],
+      "graph_box": [
+        265,
+        66,
+        735,
+        958
+      ],
+      "prompt": "Edit only the region <target_1>: the dolly under the left foot. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[265,66,735,958],\"desc\":\"the dolly under the left foot\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "the dolly under the left foot.",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Edit only the region <target_1>: the dolly under the left foot. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[0,0,1000,1000],\"desc\":\"the dolly under the left foot\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "the dolly under the left foot.",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        90,
+        100
+      ],
+      "graph_box": [
+        111,
+        200,
+        333,
+        400
+      ],
+      "prompt": "Edit only the region <target_1>: the dolly under the left foot. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[111,200,333,400],\"desc\":\"the dolly under the left foot\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "the dolly under the left foot.",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        840,
+        890,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        375,
+        545,
+        1000,
+        1000
+      ],
+      "prompt": "Edit only the region <target_1>: the dolly under the left foot. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[375,545,1000,1000],\"desc\":\"the dolly under the left foot\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "the dolly under the left foot.",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        400
+      ],
+      "graph_box": [
+        100,
+        250,
+        700,
+        750
+      ],
+      "prompt": "Edit only the region <target_1>: the dolly under the left foot. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[100,250,700,750],\"desc\":\"the dolly under the left foot\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "  ",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "  ",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        322,
+        0,
+        548,
+        1000
+      ],
+      "graph_box": [
+        265,
+        66,
+        735,
+        958
+      ],
+      "prompt": "In the region <target_1> the background was not removed completely: make every remaining trace of the old background there pure white (#FFFFFF), seamless with the white around it, and keep the product's edge clean. Outside <target_1> keep the picture exactly as it is. [{\"bbox\":[265,66,735,958],\"desc\":\"leftover background to turn white\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "  ",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "In the region <target_1> the background was not removed completely: make every remaining trace of the old background there pure white (#FFFFFF), seamless with the white around it, and keep the product's edge clean. Outside <target_1> keep the picture exactly as it is. [{\"bbox\":[0,0,1000,1000],\"desc\":\"leftover background to turn white\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "  ",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        90,
+        100
+      ],
+      "graph_box": [
+        111,
+        200,
+        333,
+        400
+      ],
+      "prompt": "In the region <target_1> the background was not removed completely: make every remaining trace of the old background there pure white (#FFFFFF), seamless with the white around it, and keep the product's edge clean. Outside <target_1> keep the picture exactly as it is. [{\"bbox\":[111,200,333,400],\"desc\":\"leftover background to turn white\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "  ",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        840,
+        890,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        375,
+        545,
+        1000,
+        1000
+      ],
+      "prompt": "In the region <target_1> the background was not removed completely: make every remaining trace of the old background there pure white (#FFFFFF), seamless with the white around it, and keep the product's edge clean. Outside <target_1> keep the picture exactly as it is. [{\"bbox\":[375,545,1000,1000],\"desc\":\"leftover background to turn white\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "  ",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        400
+      ],
+      "graph_box": [
+        100,
+        250,
+        700,
+        750
+      ],
+      "prompt": "In the region <target_1> the background was not removed completely: make every remaining trace of the old background there pure white (#FFFFFF), seamless with the white around it, and keep the product's edge clean. Outside <target_1> keep the picture exactly as it is. [{\"bbox\":[100,250,700,750],\"desc\":\"leftover background to turn white\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Remove the background completely and place the product on a pure, flat, seamless white background (#FFFFFF). Everything that is not part of the product counts as background and is removed too, especially any transport or studio aid it stands on or leans against: moving dollies, rolling boards with their casters, wooden blocks, blankets, straps, stands. Wheels or casters that are built into the product itself stay. Where such an aid hid part of the product (feet, legs, plinth, lower edge), continue that part plainly in the product's own material and style. Keep the product itself exactly as it is: shape, proportions, colours, materials, grain and every detail unchanged. Keep the framing exactly: the product stays at the same position and size in the frame; do not move, re-center, rescale or crop it. No shadow, no floor, no floor reflection."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        322,
+        0,
+        548,
+        1000
+      ],
+      "graph_box": [
+        265,
+        66,
+        735,
+        958
+      ],
+      "prompt": "Edit only the region <target_1>: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[265,66,735,958],\"desc\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Edit only the region <target_1>: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[0,0,1000,1000],\"desc\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        90,
+        100
+      ],
+      "graph_box": [
+        111,
+        200,
+        333,
+        400
+      ],
+      "prompt": "Edit only the region <target_1>: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[111,200,333,400],\"desc\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        840,
+        890,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        375,
+        545,
+        1000,
+        1000
+      ],
+      "prompt": "Edit only the region <target_1>: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[375,545,1000,1000],\"desc\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "target": null,
+    "tool": "freisteller",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        400
+      ],
+      "graph_box": [
+        100,
+        250,
+        700,
+        750
+      ],
+      "prompt": "Edit only the region <target_1>: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx. Whatever is removed there becomes pure white background (#FFFFFF), flat and seamless with the white around it; no shadow, no floor. Outside <target_1> keep the picture exactly as it is, at the same position and size in the frame. [{\"bbox\":[100,250,700,750],\"desc\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": " make it blue ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "make it blue"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": " make it blue ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[382,66,488,958],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": " make it blue ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[0,0,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": " make it blue ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[10,20,30,40],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": " make it blue ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[900,950,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": " make it blue ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[100,100,700,300],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "paint <target_1> red",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "paint <target_1> red"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "paint <target_1> red",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "paint <target_1> red [{\"bbox\":[382,66,488,958],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "paint <target_1> red",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "paint <target_1> red [{\"bbox\":[0,0,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "paint <target_1> red",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "paint <target_1> red [{\"bbox\":[10,20,30,40],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "paint <target_1> red",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "paint <target_1> red [{\"bbox\":[900,950,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "paint <target_1> red",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "paint <target_1> red [{\"bbox\":[100,100,700,300],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "make it blue",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "make it blue"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "make it blue",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": [
+        322,
+        0,
+        548,
+        1000
+      ],
+      "graph_box": [
+        265,
+        66,
+        735,
+        958
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[265,66,735,958],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "make it blue",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[0,0,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "make it blue",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        90,
+        100
+      ],
+      "graph_box": [
+        111,
+        200,
+        333,
+        400
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[111,200,333,400],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "make it blue",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": [
+        840,
+        890,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        375,
+        545,
+        1000,
+        1000
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[375,545,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "make it blue",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        400
+      ],
+      "graph_box": [
+        100,
+        250,
+        700,
+        750
+      ],
+      "prompt": "make it blue The edit applies to the region <target_1>. [{\"bbox\":[100,250,700,750],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "   ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "error": "prompt_missing"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "   ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "error": "prompt_missing"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "   ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "error": "prompt_missing"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "   ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "error": "prompt_missing"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "   ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "error": "prompt_missing"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": "   ",
+    "target": null,
+    "tool": "bearbeiten",
+    "value": null,
+    "want": {
+      "error": "prompt_missing"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": " the desk top ",
+    "tool": "umfaerben",
+    "value": "sage green",
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Change the colour of the desk top to sage green. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": " the desk top ",
+    "tool": "umfaerben",
+    "value": "sage green",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "Change the colour of the desk top <target_1> to sage green. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[382,66,488,958],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": " the desk top ",
+    "tool": "umfaerben",
+    "value": "sage green",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Change the colour of the desk top <target_1> to sage green. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[0,0,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": " the desk top ",
+    "tool": "umfaerben",
+    "value": "sage green",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "Change the colour of the desk top <target_1> to sage green. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[10,20,30,40],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": " the desk top ",
+    "tool": "umfaerben",
+    "value": "sage green",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "Change the colour of the desk top <target_1> to sage green. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[900,950,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": " the desk top ",
+    "tool": "umfaerben",
+    "value": "sage green",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "Change the colour of the desk top <target_1> to sage green. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[100,100,700,300],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": " more ",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nmore"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": " more ",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nmore [{\"bbox\":[382,66,488,958],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": " more ",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nmore [{\"bbox\":[0,0,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": " more ",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nmore [{\"bbox\":[10,20,30,40],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": " more ",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nmore [{\"bbox\":[900,950,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": " more ",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": null,
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nmore [{\"bbox\":[100,100,700,300],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": "only the front",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "olive",
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nonly the front"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": "only the front",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "olive",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        382,
+        66,
+        488,
+        958
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nonly the front [{\"bbox\":[382,66,488,958],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": "only the front",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "olive",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nonly the front [{\"bbox\":[0,0,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": "only the front",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "olive",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        10,
+        20,
+        30,
+        40
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nonly the front [{\"bbox\":[10,20,30,40],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": "only the front",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "olive",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        900,
+        950,
+        1000,
+        1000
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nonly the front [{\"bbox\":[900,950,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": "only the front",
+    "from_run": false,
+    "hex": "#8a9a5b",
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "olive",
+    "want": {
+      "crop": null,
+      "graph_box": [
+        100,
+        100,
+        700,
+        300
+      ],
+      "prompt": "Keep the photograph exactly as it is: same framing, perspective, lighting and every object unchanged. Paint only the desk top <target_1> in flat, fully opaque pure magenta (#FF00FF), covering all of its surface and nothing else; edge bands, side faces, trims, frames, legs, handles, hardware and other materials stay in their original colour. Every other pixel stays identical to the source.\nonly the front [{\"bbox\":[100,100,700,300],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "  ",
+    "want": {
+      "error": "color_missing"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "  ",
+    "want": {
+      "error": "color_missing"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "  ",
+    "want": {
+      "error": "color_missing"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "  ",
+    "want": {
+      "error": "color_missing"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "  ",
+    "want": {
+      "error": "color_missing"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the desk top",
+    "tool": "umfaerben",
+    "value": "  ",
+    "want": {
+      "error": "color_missing"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "",
+    "tool": "umfaerben",
+    "value": "red",
+    "want": {
+      "error": "target_missing"
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "",
+    "tool": "umfaerben",
+    "value": "red",
+    "want": {
+      "error": "target_missing"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "",
+    "tool": "umfaerben",
+    "value": "red",
+    "want": {
+      "error": "target_missing"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "",
+    "tool": "umfaerben",
+    "value": "red",
+    "want": {
+      "error": "target_missing"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "",
+    "tool": "umfaerben",
+    "value": "red",
+    "want": {
+      "error": "target_missing"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": false,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "",
+    "tool": "umfaerben",
+    "value": "red",
+    "want": {
+      "error": "target_missing"
+    }
+  },
+  {
+    "bbox": null,
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the legs",
+    "tool": "umfaerben",
+    "value": "black",
+    "want": {
+      "crop": null,
+      "graph_box": null,
+      "prompt": "Change the colour of the legs to black. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour."
+    }
+  },
+  {
+    "bbox": [
+      382,
+      66,
+      488,
+      958
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the legs",
+    "tool": "umfaerben",
+    "value": "black",
+    "want": {
+      "crop": [
+        322,
+        0,
+        548,
+        1000
+      ],
+      "graph_box": [
+        265,
+        66,
+        735,
+        958
+      ],
+      "prompt": "Change the colour of the legs <target_1> to black. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[265,66,735,958],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      0,
+      0,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the legs",
+    "tool": "umfaerben",
+    "value": "black",
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "prompt": "Change the colour of the legs <target_1> to black. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[0,0,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the legs",
+    "tool": "umfaerben",
+    "value": "black",
+    "want": {
+      "crop": [
+        0,
+        0,
+        90,
+        100
+      ],
+      "graph_box": [
+        111,
+        200,
+        333,
+        400
+      ],
+      "prompt": "Change the colour of the legs <target_1> to black. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[111,200,333,400],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      900,
+      950,
+      1000,
+      1000
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the legs",
+    "tool": "umfaerben",
+    "value": "black",
+    "want": {
+      "crop": [
+        840,
+        890,
+        1000,
+        1000
+      ],
+      "graph_box": [
+        375,
+        545,
+        1000,
+        1000
+      ],
+      "prompt": "Change the colour of the legs <target_1> to black. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[375,545,1000,1000],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  },
+  {
+    "bbox": [
+      100,
+      100,
+      700,
+      300
+    ],
+    "extra": null,
+    "from_run": true,
+    "hex": null,
+    "mirror_clean": false,
+    "no_wheels": false,
+    "prompt": null,
+    "target": "the legs",
+    "tool": "umfaerben",
+    "value": "black",
+    "want": {
+      "crop": [
+        0,
+        0,
+        1000,
+        400
+      ],
+      "graph_box": [
+        100,
+        250,
+        700,
+        750
+      ],
+      "prompt": "Change the colour of the legs <target_1> to black. Keep its material, grain, texture, shading and reflections; only its colour changes. Its edge bands, side faces, trims, frames, legs, handles, hardware and other materials keep their original colour. [{\"bbox\":[100,250,700,750],\"desc\":\"the region to change\",\"id\":\"target_1\"}]"
+    }
+  }
+]

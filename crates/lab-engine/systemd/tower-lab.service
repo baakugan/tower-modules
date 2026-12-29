@@ -1,0 +1,13 @@
+[Unit]
+Description=tower-labd — the machine-wide Image Lab engine (loopback :8790)
+After=tower-queue.service
+
+[Service]
+Type=simple
+ExecStart=%h/projects/tower-modules/data/bin/tower-labd serve --port 8790
+Restart=always
+RestartSec=5
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target
