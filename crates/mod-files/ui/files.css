@@ -184,6 +184,8 @@
 .fv-ed { display: flex; flex-direction: column; height: 100%; }
 .fv-ed .fv-edit { flex: 1; min-height: 240px; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; padding: var(--s12) var(--s16); background: var(--bg); color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.55; tab-size: 4; }
 .fv-ed .fv-edit:focus { outline: 1px solid var(--line-strong); outline-offset: -1px; }
+.fv-ed .fv-live { flex: 1; min-height: 240px; overflow: auto; }
+.fv-ed .fv-live .note-ed { border: 0; min-height: 100%; }
 .fv-head .st { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .fv-head .st.warn { color: var(--warn); }
 .fv-head .st.err { color: var(--bad); }
