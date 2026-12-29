@@ -3,6 +3,7 @@
 
 use crate::recipe::Box4;
 use anyhow::{Result, anyhow, bail};
+use lab_engine::flatten_white;
 use std::path::Path;
 
 /// Crop window for Nachbessern on the 0–1000 grid: the box plus half its size on every side (at least 60 grid
@@ -21,26 +22,6 @@ pub fn box_in(b: &Box4, c: &Box4) -> Box4 {
 
 fn px(v: u16, n: u32) -> u32 {
     ((v as f64 / 1000.0 * n as f64).round() as u32).min(n)
-}
-
-/// Flatten RGBA onto white: fully transparent pixels snap to white, partial-alpha edges blend.
-pub fn flatten_white(img: image::RgbaImage) -> image::RgbImage {
-    let (w, h) = img.dimensions();
-    image::RgbImage::from_vec(
-        w,
-        h,
-        img.into_raw()
-            .as_chunks::<4>().0.iter()
-            .flat_map(|p| {
-                if p[3] == 0 {
-                    return [255u8, 255, 255];
-                }
-                let a = p[3] as u32;
-                [0, 1, 2].map(|c| ((p[c] as u32 * a + 255 * (255 - a) + 127) / 255) as u8)
-            })
-            .collect(),
-    )
-    .expect("pixel count")
 }
 
 /// A base run's output as RGB on white (an RGBA output would show its old background again in the engine).
@@ -152,11 +133,5 @@ mod tests {
         let flipped = image::load_from_memory(&flip(&render, "flip_v").unwrap()).unwrap();
         assert_eq!(flipped.dimensions(), (100, 50));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn flatten_snaps_transparent_to_white() {
-        let img = image::RgbaImage::from_vec(2, 1, vec![0, 0, 0, 0, 0, 0, 0, 255]).unwrap();
-        assert_eq!(flatten_white(img).into_raw(), vec![255, 255, 255, 0, 0, 0]);
     }
 }

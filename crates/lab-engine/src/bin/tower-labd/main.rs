@@ -58,6 +58,11 @@ pub fn build_adapters(cfg: &Config, recipes: &Arc<Recipes>, host: &Arc<dyn Host>
         .collect()
 }
 
+/// Disk and picture work off the async runtime (decode, encode, hashing, copies).
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+}
+
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }

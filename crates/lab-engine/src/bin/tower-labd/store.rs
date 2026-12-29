@@ -102,6 +102,12 @@ pub fn valid_ext(s: &str) -> bool {
     (1..=5).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
+/// Exactly one normal path component: no separator, `.`, `..` or empty name.
+fn plain_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    !name.contains('/') && matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None))
+}
+
 /// Describe a stored output file.
 pub fn describe(path: &Path, name: &str, primary: bool) -> anyhow::Result<Output> {
     let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
@@ -188,6 +194,12 @@ fn args_json(c: Option<&Coded>) -> (Option<&str>, Option<String>) {
 impl Store {
     pub fn open(dir: &Path) -> anyhow::Result<Store> {
         std::fs::create_dir_all(dir.join("files"))?;
+        // uploads a dead daemon was receiving
+        for e in std::fs::read_dir(dir.join("files"))?.flatten() {
+            if e.file_name().to_string_lossy().starts_with(".upload-") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
         std::fs::create_dir_all(dir.join("runs"))?;
         let conn = Connection::open(dir.join("lab.db"))?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
@@ -210,9 +222,20 @@ impl Store {
         self.with(|c| c.query_row("SELECT ext FROM files WHERE sha = ?", [sha], |r| r.get(0)).optional())
     }
 
-    /// Store a file under its sha (verified). Idempotent.
-    pub fn put_file(&self, sha: &str, ext: &str, bytes: &[u8]) -> Result<(), Refusal> {
-        let got = sha256_hex(bytes);
+    /// Where an upload lands while it streams in (same filesystem as `files/`, so adopting it is a rename).
+    pub fn upload_path(&self) -> PathBuf {
+        self.dir.join("files").join(format!(".upload-{:016x}.part", rand::random::<u64>()))
+    }
+
+    /// Move a received upload (`got` = the sha256 of its `len` bytes) under its sha. Idempotent; the temp file is
+    /// gone afterwards either way.
+    pub fn adopt_file(&self, sha: &str, ext: &str, tmp: &Path, got: &str, len: u64) -> Result<(), Refusal> {
+        let res = self.adopt(sha, ext, tmp, got, len);
+        let _ = std::fs::remove_file(tmp);
+        res
+    }
+
+    fn adopt(&self, sha: &str, ext: &str, tmp: &Path, got: &str, len: u64) -> Result<(), Refusal> {
         if got != sha {
             return Err(Refusal::bad(err::file_missing(sha), format!("body sha256 is {got}")));
         }
@@ -221,9 +244,8 @@ impl Store {
         }
         let path = self.file_path(sha, ext);
         std::fs::create_dir_all(path.parent().expect("files/<aa>")).map_err(Refusal::internal)?;
-        let tmp = path.with_extension(format!("{ext}.part"));
-        std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(Refusal::internal)?;
-        self.with(|c| c.execute("INSERT OR IGNORE INTO files (sha, ext, bytes, created_at) VALUES (?, ?, ?, ?)", params![sha, ext, bytes.len() as i64, now()]))?;
+        std::fs::rename(tmp, &path).map_err(Refusal::internal)?;
+        self.with(|c| c.execute("INSERT OR IGNORE INTO files (sha, ext, bytes, created_at) VALUES (?, ?, ?, ?)", params![sha, ext, len as i64, now()]))?;
         Ok(())
     }
 
@@ -339,13 +361,13 @@ impl Store {
         Ok(())
     }
 
-    /// Every pending run gets `phase`; with None each gets `queued {pos}`.
-    pub fn set_pending_phases(&self, phase: Option<&Coded>) -> rusqlite::Result<()> {
+    /// Every pending run but `keep` (the one being admitted) gets `phase`; with None each gets `queued {pos}`.
+    pub fn set_pending_phases(&self, phase: Option<&Coded>, keep: Option<i64>) -> rusqlite::Result<()> {
         self.with(|c| {
             let tx = c.transaction()?;
             let ids: Vec<i64> = tx.prepare("SELECT id FROM runs WHERE status = 'pending' ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             let running: i64 = tx.query_row("SELECT COUNT(*) FROM runs WHERE status = 'running'", [], |r| r.get(0))?;
-            for (i, id) in ids.iter().enumerate() {
+            for (i, id) in ids.iter().enumerate().filter(|(_, id)| Some(**id) != keep) {
                 let p = phase.cloned().unwrap_or_else(|| err::queued(running + i as i64 + 1));
                 tx.execute("UPDATE runs SET phase_code = ?, phase_args_json = ? WHERE id = ?", params![p.code, p.args.to_string(), id])?;
             }
@@ -461,21 +483,30 @@ impl Store {
     }
 
     /// Legacy rows of an app's old lab table, idempotent on `legacy_ref`. Output bytes must be stored first.
+    /// A row whose outputs are still missing (an earlier import failed while linking them) is linked again.
     pub fn import(&self, req: &ImportReq) -> Result<ImportResp, Refusal> {
         let mut todo = Vec::new();
+        let mut repair = Vec::new();
         let mut skipped = 0;
         for r in &req.runs {
-            let exists: bool = self.with(|c| c.query_row("SELECT 1 FROM runs WHERE legacy_ref = ?", [&r.legacy_ref], |_| Ok(())).optional())?.is_some();
-            if exists {
-                skipped += 1;
-                continue;
+            if !matches!(r.status, RunStatus::Done | RunStatus::Error | RunStatus::Cancelled) {
+                return Err(Refusal::bad(err::engine_failed("legacy runs are finished"), format!("{}: status {}", r.legacy_ref, r.status.as_str())));
             }
             for o in &r.outputs {
+                if !plain_name(&o.name) {
+                    return Err(Refusal::bad(err::engine_failed("output name is not a plain file name"), format!("{}: output {:?}", r.legacy_ref, o.name)));
+                }
                 if self.file_ext(&o.sha)?.is_none() {
                     return Err(Refusal::bad(err::file_missing(&o.sha), format!("{}: output {} not stored", r.legacy_ref, o.name)));
                 }
             }
-            todo.push(r);
+            let existing: Option<(i64, String)> =
+                self.with(|c| c.query_row("SELECT id, outputs_json FROM runs WHERE legacy_ref = ?", [&r.legacy_ref], |x| Ok((x.get(0)?, x.get(1)?))).optional())?;
+            match existing {
+                Some((id, outs)) if outs == "[]" && !r.outputs.is_empty() => repair.push((id, r)),
+                Some(_) => skipped += 1,
+                None => todo.push(r),
+            }
         }
         let ids = self.with(|c| {
             let tx = c.transaction()?;
@@ -523,8 +554,8 @@ impl Store {
             tx.commit()?;
             Ok(ids)
         })?;
-        for (r, id) in todo.iter().zip(&ids) {
-            let dir = self.run_dir(*id);
+        for (id, r) in ids.iter().copied().zip(todo).chain(repair.iter().copied()) {
+            let dir = self.run_dir(id);
             std::fs::create_dir_all(&dir).map_err(Refusal::internal)?;
             let mut outs = Vec::with_capacity(r.outputs.len());
             for o in &r.outputs {
@@ -536,8 +567,8 @@ impl Store {
                 }
                 outs.push(describe(&dst, &o.name, o.primary)?);
             }
-            self.set_outputs(*id, &outs)?;
+            self.set_outputs(id, &outs)?;
         }
-        Ok(ImportResp { imported: ids.len() as i64, skipped })
+        Ok(ImportResp { imported: (ids.len() + repair.len()) as i64, skipped })
     }
 }

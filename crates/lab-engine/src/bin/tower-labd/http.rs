@@ -1,9 +1,10 @@
 //! The loopback HTTP API (no auth, the tower-queued rule). Every non-2xx body is a `wire::ApiError`.
 
+use crate::blocking;
 use crate::daemon::Daemon;
 use crate::err::{self, Refusal};
 use crate::store::{mime_of, valid_ext, valid_sha};
-use axum::body::Bytes;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -13,10 +14,16 @@ use lab_engine::wire::{ApiError, Created, Health, ImportReq, ImportResp, NewRun,
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 type App = Arc<Daemon>;
+
+/// The largest body: an upload (full-size original, 3D model) — the app frontends' limit, half the unit's MemoryMax.
+const MAX_BODY: u64 = 512 << 20;
 
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
@@ -50,8 +57,7 @@ pub fn router(d: App) -> Router {
         .route("/transform", post(transform))
         .route("/engine/release", post(release))
         .route("/import", post(import))
-        // 3D models and full-size originals
-        .layer(DefaultBodyLimit::max(1 << 30))
+        .layer(DefaultBodyLimit::max(MAX_BODY as usize))
         .with_state(d)
 }
 
@@ -80,13 +86,44 @@ struct ExtQ {
     ext: String,
 }
 
-async fn file_put(State(d): State<App>, Path(sha): Path<String>, Query(q): Query<ExtQ>, b: Bytes) -> Res<StatusCode> {
+/// Streamed to disk while hashing: no upload is ever held in memory whole.
+async fn file_put(State(d): State<App>, Path(sha): Path<String>, Query(q): Query<ExtQ>, body: Body) -> Res<StatusCode> {
     let ext = q.ext.to_ascii_lowercase();
     if !valid_sha(&sha) || !valid_ext(&ext) {
         return Err(Refusal::bad(err::file_missing(&sha), "sha must be 64 lowercase hex, ext 1–5 lowercase letters/digits"));
     }
-    d.store.put_file(&sha, &ext, &b)?;
+    if d.store.file_ext(&sha)?.is_some() {
+        return Ok(StatusCode::OK);
+    }
+    let tmp = d.store.upload_path();
+    let (got, len) = match receive(body, &tmp, MAX_BODY).await {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
+    };
+    blocking(move || d.store.adopt_file(&sha, &ext, &tmp, &got, len)).await?;
     Ok(StatusCode::OK)
+}
+
+/// Write the body to `tmp`; its sha256 and length. Refuses (413) past `max` bytes.
+pub async fn receive(mut body: Body, tmp: &std::path::Path, max: u64) -> Res<(String, u64)> {
+    let mut f = tokio::fs::File::create(tmp).await.map_err(Refusal::internal)?;
+    let mut hash = Sha256::new();
+    let mut len = 0u64;
+    while let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+        let frame = frame.map_err(|e| Refusal::bad(err::engine_failed(&format!("upload broke off: {e}")), "upload broke off"))?;
+        let Ok(data) = frame.into_data() else { continue };
+        len += data.len() as u64;
+        if len > max {
+            return Err(Refusal { status: 413, coded: err::engine_failed(&format!("upload larger than {max} bytes")), message: "upload too large".into() });
+        }
+        hash.update(&data);
+        f.write_all(&data).await.map_err(Refusal::internal)?;
+    }
+    f.flush().await.map_err(Refusal::internal)?;
+    Ok((hex::encode(hash.finalize()), len))
 }
 
 async fn create(State(d): State<App>, b: Bytes) -> Res<(StatusCode, Json<Created>)> {
@@ -125,24 +162,24 @@ async fn one(State(d): State<App>, Path(id): Path<i64>) -> Res<Json<Run>> {
     Ok(Json(d.store.get(id)?.ok_or_else(|| missing(id))?))
 }
 
-fn serve_output(d: &Daemon, id: i64, name: Option<&str>) -> Res<Response> {
+async fn serve_output(d: &Daemon, id: i64, name: Option<&str>) -> Res<Response> {
     let run = d.store.get(id)?.ok_or_else(|| missing(id))?;
     let o = run
         .outputs
         .iter()
         .find(|o| name.map_or(o.primary, |n| o.name == n))
         .ok_or_else(|| Refusal::not_found(err::run_not_done(id), format!("run {id} has no output {}", name.unwrap_or("(primary)"))))?;
-    let bytes = std::fs::read(d.store.run_dir(id).join(&o.name)).map_err(Refusal::internal)?;
+    let bytes = tokio::fs::read(d.store.run_dir(id).join(&o.name)).await.map_err(Refusal::internal)?;
     let ext = o.name.rsplit_once('.').map_or("", |(_, e)| e);
     Ok(([(header::CONTENT_TYPE, mime_of(ext))], bytes).into_response())
 }
 
 async fn out_primary(State(d): State<App>, Path(id): Path<i64>) -> Res<Response> {
-    serve_output(&d, id, None)
+    serve_output(&d, id, None).await
 }
 
 async fn out_named(State(d): State<App>, Path((id, name)): Path<(i64, String)>) -> Res<Response> {
-    serve_output(&d, id, Some(&name))
+    serve_output(&d, id, Some(&name)).await
 }
 
 async fn cancel(State(d): State<App>, Path(id): Path<i64>) -> Res<Json<Value>> {
@@ -162,7 +199,7 @@ async fn restore(State(d): State<App>, Path(id): Path<i64>) -> Res<Json<Value>> 
 
 async fn transform(State(d): State<App>, b: Bytes) -> Res<(StatusCode, Json<Created>)> {
     let req: TransformReq = body(&b)?;
-    Ok((StatusCode::CREATED, Json(d.transform(&req)?)))
+    Ok((StatusCode::CREATED, Json(blocking(move || d.transform(&req)).await?)))
 }
 
 #[derive(Deserialize)]
@@ -191,5 +228,5 @@ async fn release(State(d): State<App>, Query(q): Query<WaitQ>, b: Bytes) -> Resp
 
 async fn import(State(d): State<App>, b: Bytes) -> Res<Json<ImportResp>> {
     let req: ImportReq = body(&b)?;
-    Ok(Json(d.store.import(&req)?))
+    Ok(Json(blocking(move || d.store.import(&req)).await?))
 }

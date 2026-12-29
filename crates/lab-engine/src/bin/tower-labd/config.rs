@@ -54,7 +54,7 @@ impl Default for Daemon {
             settle_s: 60,
             max_wait_s: 1800,
             idle_stop_s: 900,
-            hold_max_s: 600,
+            hold_max_s: 120,
             cooldown_s: 300,
         }
     }
@@ -210,7 +210,7 @@ psi_full_avg10_max = 20.0
 settle_s = 60
 max_wait_s = 1800
 idle_stop_s = 900
-hold_max_s = 600
+hold_max_s = 120
 cooldown_s = 300
 
 [engines.flux3-klein]
@@ -219,8 +219,8 @@ recipe = "flux3-klein"
 unit = "tower-lab-comfyui.service"
 url = "http://127.0.0.1:8188"
 device = "gpu1"
-vram_mib = 16384
-ram_mib = 32768
+vram_mib = 23562
+ram_mib = 34214
 evicts = "local"
 
 [engines.factorize-blender]
@@ -242,7 +242,8 @@ factorize = "factorize-blender"
     #[test]
     fn the_live_config_parses_and_checks_clean() {
         let c = Config::parse(LIVE).unwrap();
-        assert_eq!(c.daemon.protect_mib, 6144);
+        assert_eq!((c.daemon.protect_mib, c.daemon.hold_max_s), (6144, 120));
+        assert_eq!((c.engines["flux3-klein"].vram_mib, c.engines["flux3-klein"].ram_mib), (Some(23562), Some(34214)));
         assert_eq!(c.engines["flux3-klein"].evicts.as_deref(), Some("local"));
         assert!(!c.engines["echo"].enabled);
         assert_eq!(c.engines["echo"].recipe_id(), "echo");

@@ -211,13 +211,17 @@ struct FakeAdapter {
     interrupts: Mutex<Vec<String>>,
     polls: Mutex<BTreeMap<String, usize>>,
     inputs: Mutex<BTreeMap<String, PathBuf>>,
+    /// ready() answers `true` only after this (the engine comes up while the guard watches)
+    ready_delay: Mutex<Option<Duration>>,
+    /// submit() returns its handle only after this
+    submit_delay: Mutex<Option<Duration>>,
 }
 
 const UNIT: &str = "fake-engine.service";
 
 impl FakeAdapter {
     fn new(host: Arc<FakeHost>, mode: Mode) -> Arc<Self> {
-        Arc::new(FakeAdapter { host, mode: Mutex::new(mode), submitted: Mutex::default(), interrupts: Mutex::default(), polls: Mutex::default(), inputs: Mutex::default() })
+        Arc::new(FakeAdapter { host, mode: Mutex::new(mode), submitted: Mutex::default(), interrupts: Mutex::default(), polls: Mutex::default(), inputs: Mutex::default(), ready_delay: Mutex::default(), submit_delay: Mutex::default() })
     }
 }
 
@@ -232,14 +236,26 @@ impl Adapter for FakeAdapter {
         self.host.unit_start(UNIT)
     }
     fn ready(&self) -> BoxFut<bool> {
-        self.host.unit_active(UNIT)
+        match *self.ready_delay.lock().unwrap() {
+            Some(d) => Box::pin(async move {
+                sleep(d).await;
+                true
+            }),
+            None => self.host.unit_active(UNIT),
+        }
     }
     fn submit(&self, job: Job) -> BoxFut<Result<String, SubmitErr>> {
         let mut s = self.submitted.lock().unwrap();
         let h = format!("p{}", s.len() + 1);
         s.push(h.clone());
         self.inputs.lock().unwrap().insert(h.clone(), job.input);
-        Box::pin(async move { Ok(h) })
+        let delay = *self.submit_delay.lock().unwrap();
+        Box::pin(async move {
+            if let Some(d) = delay {
+                sleep(d).await;
+            }
+            Ok(h)
+        })
     }
     fn poll(&self, handle: String) -> BoxFut<Poll> {
         let mut polls = self.polls.lock().unwrap();
@@ -327,13 +343,20 @@ fn png_bytes() -> Vec<u8> {
     out.into_inner()
 }
 
+/// Store `bytes` the way an upload does; their sha.
+fn put(store: &Store, bytes: &[u8]) -> String {
+    let sha = sha256_hex(bytes);
+    let tmp = store.upload_path();
+    std::fs::write(&tmp, bytes).unwrap();
+    store.adopt_file(&sha, "png", &tmp, &sha, bytes.len() as u64).unwrap();
+    sha
+}
+
 fn rig_with(tag: &str, cfg: Config, avail: u64, mode: Mode) -> Rig {
     let dir = std::env::temp_dir().join(format!("labd-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir).unwrap();
-    let bytes = png_bytes();
-    let sha = sha256_hex(&bytes);
-    store.put_file(&sha, "png", &bytes).unwrap();
+    let sha = put(&store, &png_bytes());
     let host = FakeHost::new(avail);
     let q = FakeQueue::new(host.gate.clone());
     let fake = FakeAdapter::new(host.clone(), mode);
@@ -651,6 +674,62 @@ async fn release_hook_before_the_grant_is_seen_holds() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn release_sits_out_a_hold_that_ends_within_wait() {
+    let mut cfg = config("").tap_hold(20);
+    cfg.daemon.settle_s = 300;
+    let r = rig_with("rel-sit", cfg, 20_000, Mode::DoneAfter(1));
+    r.start();
+    let id = r.run();
+    until(30, "settling", || r.phase(id).is_some_and(|p| p.code == "settling")).await;
+    let waiter = r.q.acquire(NewLease { holder: "model".into(), needs: tower_queue::Needs { lanes: vec!["gpu".into()], ..Default::default() }, ..Default::default() }).await.unwrap();
+    let t0 = Instant::now();
+    let left = r.d.release(Duration::from_secs(5), Some("model".into())).await.unwrap_err();
+    assert!(left > 5 && t0.elapsed() < Duration::from_secs(1), "a hold longer than wait: 409 at once ({left} s left)");
+    assert!(r.d.release(Duration::from_secs(100), Some("model".into())).await.is_ok(), "a hold that ends within wait is sat out");
+    assert!(t0.elapsed() >= Duration::from_secs(20), "the hold was kept: {:?}", t0.elapsed());
+    until(10, "waiter granted", || r.q.items().iter().any(|i| i.id == waiter.id && i.state == State::Running)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn new_runs_leave_the_admitting_runs_phase_alone() {
+    let r = rig("admit-phase", 50_000, Mode::DoneAfter(1));
+    r.q.acquire(NewLease { holder: "model".into(), needs: tower_queue::Needs { lanes: vec!["gpu".into()], ..Default::default() }, ..Default::default() }).await.unwrap();
+    r.start();
+    let a = r.run();
+    until(30, "waiting_gpu", || r.phase(a).is_some_and(|p| p.code == "waiting_gpu")).await;
+    let b = r.run();
+    assert_eq!(r.phase(a).unwrap().code, "waiting_gpu", "the worker's phase survives a new run");
+    assert_eq!(r.phase(b).unwrap(), crate::err::queued(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn guard_abort_during_ready_never_marks_the_engine_ready() {
+    let r = rig("start-race", 50_000, Mode::DoneAfter(1));
+    *r.fake.ready_delay.lock().unwrap() = Some(Duration::from_secs(5));
+    r.start();
+    let id = r.run();
+    until(30, "starting", || r.phase(id).is_some_and(|p| p.code == "starting")).await;
+    r.host.set_avail(1_000);
+    until(30, "error", || r.status(id) == RunStatus::Error).await;
+    assert_eq!(r.error(id).unwrap().code, "guard_abort");
+    sleep(Duration::from_secs(6)).await;
+    assert_eq!(r.d.status().engine.state, "stopped");
+    assert!(r.fake.submitted.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_before_the_handle_is_known_still_interrupts() {
+    let r = rig("cancel-early", 50_000, Mode::Hang);
+    *r.fake.submit_delay.lock().unwrap() = Some(Duration::from_secs(3));
+    r.start();
+    let id = r.run();
+    until(30, "submitting", || r.status(id) == RunStatus::Running && !r.fake.submitted.lock().unwrap().is_empty()).await;
+    assert_eq!(r.d.cancel(id).await.unwrap(), RunStatus::Cancelled);
+    assert!(r.fake.interrupts.lock().unwrap().is_empty(), "no handle yet");
+    until(10, "interrupted", || *r.fake.interrupts.lock().unwrap() == ["p1"]).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn lost_residency_stops_the_engine_and_queues_again() {
     let r = rig("lost", 50_000, Mode::DoneAfter(40));
     r.start();
@@ -811,8 +890,7 @@ fn import_is_idempotent_and_keeps_outputs() {
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir).unwrap();
     let out = png_bytes();
-    let sha = sha256_hex(&out);
-    store.put_file(&sha, "png", &out).unwrap();
+    let sha = put(&store, &out);
     let run = |legacy: &str, from: Option<&str>, error: Option<&str>, outputs: Vec<ImportOutput>| ImportRun {
         legacy_ref: legacy.into(),
         app: "app-a".into(),
@@ -853,6 +931,89 @@ fn import_is_idempotent_and_keeps_outputs() {
     assert_eq!(std::fs::read(store.run_dir(d.id).join("out.png")).unwrap(), out);
     let missing = ImportReq { runs: vec![run("app-a:80", None, None, vec![ImportOutput { name: "o.png".into(), sha: "e".repeat(64), ext: "png".into(), primary: true }])] };
     assert_eq!(store.import(&missing).unwrap_err().coded.code, "file_missing");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn legacy_run(legacy: &str, status: RunStatus, outputs: Vec<ImportOutput>) -> ImportRun {
+    ImportRun {
+        legacy_ref: legacy.into(),
+        app: "app-a".into(),
+        actor: "a".into(),
+        subject: None,
+        image_pos: 0,
+        source_sha: "f".repeat(64),
+        tool: "freisteller".into(),
+        engine: "flux3-klein".into(),
+        params: json!({}),
+        status,
+        error: None,
+        outputs,
+        group: None,
+        from_run_ref: None,
+        attempts: 0,
+        created_at: "2026-11-20T10:00:00".into(),
+        started_at: None,
+        finished_at: None,
+        deleted_at: None,
+    }
+}
+
+#[test]
+fn import_refuses_unsafe_names_and_unfinished_runs() {
+    let dir = std::env::temp_dir().join(format!("labd-import-bad-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::open(&dir).unwrap();
+    let sha = put(&store, &png_bytes());
+    let out = |name: &str| vec![ImportOutput { name: name.into(), sha: sha.clone(), ext: "png".into(), primary: true }];
+    for name in ["../x.png", "a/b.png", "/etc/passwd", ".", "..", "", "x.png/"] {
+        let req = ImportReq { runs: vec![legacy_run("ok:1", RunStatus::Done, out("fine.png")), legacy_run("bad:1", RunStatus::Done, out(name))] };
+        assert!(store.import(&req).is_err(), "{name:?} refused");
+    }
+    for status in [RunStatus::Pending, RunStatus::Running] {
+        assert!(store.import(&ImportReq { runs: vec![legacy_run("bad:2", status, vec![])] }).is_err(), "{status:?} refused");
+    }
+    assert!(store.list(&lab_engine::wire::RunQuery { deleted: true, ..Default::default() }).unwrap().is_empty(), "refused before any row");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_relinks_outputs_an_earlier_import_lost() {
+    let dir = std::env::temp_dir().join(format!("labd-import-relink-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::open(&dir).unwrap();
+    let bytes = png_bytes();
+    let sha = put(&store, &bytes);
+    let req = ImportReq { runs: vec![legacy_run("app-a:5", RunStatus::Done, vec![ImportOutput { name: "out.png".into(), sha: sha.clone(), ext: "png".into(), primary: true }])] };
+    // the first row's run dir cannot be made: linking fails after the rows are committed
+    std::fs::write(store.run_dir(1), b"in the way").unwrap();
+    assert!(store.import(&req).is_err());
+    assert!(store.get(1).unwrap().unwrap().outputs.is_empty());
+    std::fs::remove_file(store.run_dir(1)).unwrap();
+    let again = store.import(&req).unwrap();
+    assert_eq!((again.imported, again.skipped), (1, 0), "the row is repaired, not skipped");
+    let run = store.get(1).unwrap().unwrap();
+    assert_eq!(run.outputs[0].sha, sha);
+    assert_eq!(std::fs::read(store.run_dir(1).join("out.png")).unwrap(), bytes);
+    let third = store.import(&req).unwrap();
+    assert_eq!((third.imported, third.skipped), (0, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn uploads_stream_to_disk_and_stop_at_the_cap() {
+    let dir = std::env::temp_dir().join(format!("labd-upload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::open(&dir).unwrap();
+    let bytes = vec![7u8; 4096];
+    let tmp = store.upload_path();
+    let (sha, len) = crate::http::receive(axum::body::Body::from(bytes.clone()), &tmp, 4096).await.unwrap();
+    assert_eq!((sha, len), (sha256_hex(&bytes), 4096));
+    assert_eq!(std::fs::read(&tmp).unwrap(), bytes);
+    let e = crate::http::receive(axum::body::Body::from(vec![7u8; 4097]), &store.upload_path(), 4096).await.unwrap_err();
+    assert_eq!(e.status, 413);
+    drop(store);
+    Store::open(&dir).unwrap();
+    assert!(!tmp.exists(), "a restart sweeps half-received uploads");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

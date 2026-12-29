@@ -9,6 +9,7 @@
 //! 4. the unit's own cgroup caps (systemd), classified as `engine_oom_capped` when they kill it.
 
 use crate::adapter::{Adapter, Job, OutRef, Poll, SubmitErr};
+use crate::blocking;
 use crate::config::{Config, EngineCfg};
 use crate::err::{self, Refusal};
 use crate::host::Host;
@@ -81,6 +82,8 @@ struct State {
     granted: bool,
     proxy: Option<u64>,
     since: Option<String>,
+    /// the run the worker is getting the engine ready for (its phase is the worker's to set)
+    admitting: Option<i64>,
     current: Option<Current>,
     phase: Option<Coded>,
     cooldown_until: Option<Instant>,
@@ -152,6 +155,7 @@ impl Daemon {
                 granted: false,
                 proxy: None,
                 since: None,
+                admitting: None,
                 current: None,
                 phase: None,
                 cooldown_until: None,
@@ -312,7 +316,7 @@ impl Daemon {
             let c = err::released_for(release.as_ref().map_or("queue", |r| r.holder.as_str()));
             self.stop_engine("lease_lost", Some(&c)).await;
             if pending > 0 {
-                let _ = self.store.set_pending_phases(Some(&c));
+                let _ = self.store.set_pending_phases(Some(&c), None);
             }
         } else if let Some(r) = release {
             let hold = Duration::from_secs(self.cfg.daemon.hold_max_s);
@@ -321,7 +325,7 @@ impl Daemon {
             } else if r.first.elapsed() >= hold {
                 let c = err::released_for(&r.holder);
                 self.stop_engine("released", Some(&c)).await;
-                if let Err(e) = self.store.set_pending_phases(Some(&c)) {
+                if let Err(e) = self.store.set_pending_phases(Some(&c), None) {
                     self.log(format!("phases: {e}"));
                 }
             }
@@ -341,12 +345,15 @@ impl Daemon {
             if other.is_some() {
                 self.stop_engine("switch", None).await;
             }
-            match self.ensure_resident(&run, ecfg, &adapter).await {
+            self.st().admitting = Some(id);
+            let residency = self.ensure_resident(&run, ecfg, &adapter).await;
+            self.st().admitting = None;
+            match residency {
                 Residency::Ready => {}
                 Residency::Gone => return,
                 Residency::Failed(c) => {
                     self.fail(id, &c);
-                    let _ = self.store.set_pending_phases(None);
+                    let _ = self.store.set_pending_phases(None, None);
                     return;
                 }
             }
@@ -360,13 +367,13 @@ impl Daemon {
             }
         }
         self.st().current = Some(Current { run: id, engine: run.engine.clone(), handle: None });
-        let _ = self.store.set_pending_phases(None);
+        let _ = self.store.set_pending_phases(None, None);
         self.execute(&run, &adapter).await;
         let mut st = self.st();
         st.current = None;
         st.phase = None;
         drop(st);
-        let _ = self.store.set_pending_phases(None);
+        let _ = self.store.set_pending_phases(None, None);
     }
 
     /// Who holds what the residency waits for: a holder of the GPU lane / device (the lab's own proxy lease stands
@@ -588,6 +595,10 @@ impl Daemon {
             }
             if adapter.ready().await {
                 let mut st = self.st();
+                if st.estate != EState::Starting {
+                    // the watchdog aborted the start while it was answering
+                    return Residency::Failed(st.last_abort.clone().unwrap_or_else(|| err::bare("guard_abort")));
+                }
                 st.estate = EState::Ready;
                 st.last_activity = Instant::now();
                 return Residency::Ready;
@@ -606,7 +617,7 @@ impl Daemon {
     }
 
     /// The input the engine gets and what happens to its result.
-    fn prepare(&self, run: &Run, dir: &std::path::Path) -> Result<(PathBuf, String, Option<Box4>, Option<Paste>), Coded> {
+    async fn prepare(&self, run: &Run, dir: &std::path::Path) -> Result<(PathBuf, String, Option<Box4>, Option<Paste>), Coded> {
         let p = &run.params;
         let (bbox, crop) = (grid(&p["bbox"]), grid(&p["crop"]));
         let graph_box = match (bbox, crop) {
@@ -621,9 +632,11 @@ impl Daemon {
                 let base = self.store.run_dir(base_id).join(name);
                 match crop {
                     Some(c) => {
-                        let bytes = prep::fix_input(&base, &c).map_err(|e| err::engine_failed(&format!("{e:#}")))?;
                         let input = dir.join("input-crop.png");
-                        std::fs::write(&input, bytes).map_err(|e| err::engine_failed(&e.to_string()))?;
+                        let (b, i) = (base.clone(), input.clone());
+                        blocking(move || prep::fix_input(&b, &c).and_then(|bytes| Ok(std::fs::write(&i, bytes)?)))
+                            .await
+                            .map_err(|e| err::engine_failed(&format!("{e:#}")))?;
                         Ok((input, format!("lab-run-{id}-crop.png"), graph_box, bbox.map(|b| Paste { base, bbox: b, crop: Some(c) })))
                     }
                     None => {
@@ -646,7 +659,7 @@ impl Daemon {
             self.fail(id, &err::engine_failed(&e.to_string()));
             return;
         }
-        let (input, upload_name, graph_box, paste) = match self.prepare(run, &dir) {
+        let (input, upload_name, graph_box, paste) = match self.prepare(run, &dir).await {
             Ok(v) => v,
             Err(c) => {
                 self.fail(id, &c);
@@ -667,6 +680,11 @@ impl Daemon {
         };
         if let Some(c) = self.st().current.as_mut() {
             c.handle = Some(handle.clone());
+        }
+        if self.store.status_of(id) != Some(RunStatus::Running) {
+            // cancelled before the handle was known: nobody could interrupt the job yet
+            adapter.interrupt(handle).await;
+            return;
         }
         self.phase(id, err::rendering(None, None));
         let t0 = Instant::now();
@@ -722,19 +740,23 @@ impl Daemon {
         }
     }
 
-    async fn save(&self, dir: &std::path::Path, adapter: &Arc<dyn Adapter>, outs: Vec<OutRef>, paste: Option<Paste>) -> anyhow::Result<Vec<Output>> {
+    async fn save(&self, dir: &std::path::Path, adapter: &Arc<dyn Adapter>, outs: Vec<OutRef>, mut paste: Option<Paste>) -> anyhow::Result<Vec<Output>> {
         let mut outputs = Vec::with_capacity(outs.len());
         for o in outs {
             let path = dir.join(&o.name);
-            if !o.in_place {
-                let bytes = adapter.fetch(o.clone()).await?;
-                let bytes = match (&paste, o.primary) {
-                    (Some(p), true) => prep::paste_back(&p.base, &bytes, &p.bbox, p.crop.as_ref())?,
-                    _ => bytes,
-                };
-                std::fs::write(&path, bytes)?;
-            }
-            outputs.push(describe(&path, &o.name, o.primary)?);
+            let fetched = if o.in_place { None } else { Some(adapter.fetch(o.clone()).await?) };
+            let paste = if o.primary { paste.take() } else { None };
+            let out = blocking(move || {
+                if let Some(bytes) = fetched {
+                    let bytes = match paste {
+                        Some(p) => prep::paste_back(&p.base, &bytes, &p.bbox, p.crop.as_ref())?,
+                        None => bytes,
+                    };
+                    std::fs::write(&path, bytes)?;
+                }
+                describe(&path, &o.name, o.primary)
+            });
+            outputs.push(out.await?);
         }
         Ok(outputs)
     }
@@ -832,7 +854,8 @@ impl Daemon {
         let rows = intake::plan(&self.cfg, &self.recipes, &self.store, req)?;
         let group = rows.first().and_then(|r| r.group.clone());
         let ids = self.store.insert(&rows)?;
-        self.store.set_pending_phases(None)?;
+        let admitting = self.st().admitting;
+        self.store.set_pending_phases(None, admitting)?;
         let position = self.store.position(ids[0])?;
         self.wake();
         Ok(Created { run_ids: ids, group, position })
@@ -864,8 +887,10 @@ impl Daemon {
         Ok(())
     }
 
-    /// `/engine/release`: 200 once the engine is stopped, 409 while runs are pending and the hold lasts.
+    /// `/engine/release`: 200 once the engine is stopped, 409 while runs are pending and the hold outlasts `wait`
+    /// (a hold that ends within `wait` is sat out).
     pub async fn release(&self, wait: Duration, holder: Option<String>) -> Result<(), u64> {
+        let deadline = Instant::now() + wait;
         let hold = Duration::from_secs(self.cfg.daemon.hold_max_s);
         // the hook of a fresh grant lands before the wait loop has seen it: the queue knows, the daemon may not yet
         let held = self.st().lease;
@@ -894,10 +919,19 @@ impl Daemon {
         };
         let runs = self.store.count(RunStatus::Pending).unwrap_or(0) + self.store.count(RunStatus::Running).unwrap_or(0);
         if runs > 0 && !hold_left.is_zero() {
-            return Err(hold_left.as_secs().max(1));
+            if hold_left > wait {
+                return Err(hold_left.as_secs().max(1));
+            }
+            let end = Instant::now() + hold_left;
+            while Instant::now() < end {
+                sleep(TICK.min(end - Instant::now())).await;
+                // this call is the request: keep it from going stale while it waits
+                if let Some(r) = self.st().release.as_mut() {
+                    r.last = Instant::now();
+                }
+            }
         }
         self.wake();
-        let t0 = Instant::now();
         loop {
             {
                 let st = self.st();
@@ -905,7 +939,7 @@ impl Daemon {
                     return Ok(());
                 }
             }
-            if t0.elapsed() >= wait {
+            if Instant::now() >= deadline {
                 return Err(0);
             }
             sleep(Duration::from_millis(250)).await;
