@@ -9,7 +9,7 @@
 //! `engine_oom_capped {cap_mib}`, `engine_crashed {tail}`, `engine_start_timeout {s}`, `cuda_oom {device}`,
 //! `recipe_missing_model {file}`, `engine_failed {message}`, `tool_unknown {tool}`,
 //! `engine_unknown {engine}`, `engine_disabled {engine}`, `text_too_long {field, max}`,
-//! `run_not_done {run}`, `run_other_subject {run}`, `hex_invalid {hex}`, `directions_invalid {value}`,
+//! `run_not_done {run}`, `run_other_subject {run}`, `run_missing {run}`, `hex_invalid {hex}`, `directions_invalid {value}`,
 //! `target_px_invalid {value}`, `post_invalid {value}`, `op_invalid {op}`, `file_missing {sha}`.
 //! Every other code carries `{}`.
 
@@ -55,6 +55,7 @@ pub const ERRORS: &[&str] = &[
     "multi_not_allowed",
     "run_not_done",
     "run_other_subject",
+    "run_missing",
     "prompt_missing",
     "target_missing",
     "color_missing",
@@ -93,7 +94,7 @@ pub fn error_arg_keys(code: &str) -> &'static [&'static str] {
         "tool_unknown" => &["tool"],
         "engine_unknown" | "engine_disabled" => &["engine"],
         "text_too_long" => &["field", "max"],
-        "run_not_done" | "run_other_subject" => &["run"],
+        "run_not_done" | "run_other_subject" | "run_missing" => &["run"],
         "hex_invalid" => &["hex"],
         "directions_invalid" | "target_px_invalid" | "post_invalid" => &["value"],
         "op_invalid" => &["op"],

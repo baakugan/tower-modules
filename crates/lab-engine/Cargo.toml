@@ -9,10 +9,33 @@ name = "lab_engine"
 
 [features]
 default = ["client"]
-# the async HTTP client of the app frontends
+# the async HTTP client of the app frontends; the tower-labd binary needs it too
 client = ["dep:reqwest"]
 
+[[bin]]
+name = "tower-labd"
+path = "src/bin/tower-labd/main.rs"
+required-features = ["client"]
+
+# Everything below `reqwest` is used by the tower-labd binary only. The app frontends link the lib, whose
+# code needs serde alone; these crates are already in every app's graph through the kernel.
 [dependencies]
 reqwest = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+hex.workspace = true
+image.workspace = true
+libc.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+serde_yaml.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tower-queue.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

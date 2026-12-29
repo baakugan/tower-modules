@@ -1,0 +1,20 @@
+[Unit]
+Description=ComfyUI for the Image Lab (on demand, loopback :8188; started and stopped only by tower-labd)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/ComfyUI
+# the EVGA 3090 (queue device gpu1), shared with the heavy LLM engine; by UUID in PCI bus order
+Environment=CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=GPU-6298d76c-5c2a-ea13-f4f7-9c8f7629e093
+ExecStart=%h/projects/ComfyUI/.venv/bin/python main.py --listen 127.0.0.1 --port 8188 --reserve-vram 1.5
+Restart=no
+TimeoutStopSec=20
+# The lab yields first: capped, no swap, the first OOM victim, and systemd-oomd kills it under memory pressure.
+# Pre-measurement values (plan @triebwerk/plans:457 step 11 sets MemoryHigh = ram_mib + 2 GiB, MemoryMax = ram_mib + 6 GiB).
+MemoryHigh=38G
+MemoryMax=40G
+MemorySwapMax=0
+OOMScoreAdjust=1000
+ManagedOOMMemoryPressure=kill
+ManagedOOMMemoryPressureLimit=60%
+# no [Install] section on purpose: never enabled, VRAM/RAM free by default

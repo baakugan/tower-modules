@@ -894,9 +894,22 @@ dependencies = [
 name = "lab-engine"
 version = "0.2.10"
 dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "hex",
+ "image",
+ "libc",
+ "rand 0.8.8",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
+ "serde_yaml",
+ "sha2",
+ "tokio",
+ "toml",
+ "tower-queue",
 ]
 
 [[package]]

@@ -1,0 +1,8 @@
+# Headless Blender factorize: an uploaded 3D model → 1 or 8 directional sprites (+ a sprite sheet). The process
+# adapter runs `<bin> --background --factory-startup --python rig.py -- --job job.json`; the rig's last stdout line
+# is `{"ok":true,"frames":[…],"sheet":…,"preview":"preview.png"}`, its `LABPROGRESS <stage>` lines become phases.
+id = "factorize"
+version = "1"
+adapter = "process"
+tools = ["factorize"]
+script = "rig.py"
