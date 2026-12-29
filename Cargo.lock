@@ -1063,18 +1063,16 @@ version = "0.2.10"
 dependencies = [
  "anyhow",
  "axum",
- "chrono",
  "image",
- "rand 0.8.8",
- "reqwest",
+ "lab-engine",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tower",
  "tower-core",
  "tower-files",
- "tower-queue",
  "tracing",
 ]
 
