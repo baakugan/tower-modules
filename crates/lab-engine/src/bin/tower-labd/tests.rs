@@ -30,6 +30,8 @@ struct FakeHost {
     starts: Mutex<Vec<Instant>>,
     stops: AtomicUsize,
     result: Mutex<String>,
+    /// the gate engine on the same GPU is loaded (shared with FakeQueue: a proxy hook that succeeds unloads it)
+    gate: Arc<AtomicBool>,
 }
 
 impl FakeHost {
@@ -46,6 +48,7 @@ impl FakeHost {
             starts: Mutex::default(),
             stops: AtomicUsize::new(0),
             result: Mutex::new("success".into()),
+            gate: Arc::default(),
         })
     }
     fn set_avail(&self, v: u64) {
@@ -92,22 +95,26 @@ impl Host for FakeHost {
         Box::pin(async { "Traceback: boom".to_string() })
     }
     fn gate_loaded(&self, _engine: &str) -> BoxFut<bool> {
-        Box::pin(async { false })
+        let l = self.gate.load(Ordering::SeqCst);
+        Box::pin(async move { l })
     }
 }
 
-/// The real scheduler. Hooks of the proxy lease answer 200 (the gate unloads); the residency lease's hook answers
-/// 409 (the test calls `Daemon::release` itself), so only the daemon gives that lease back.
+/// The real scheduler. Hooks of the proxy lease answer 200 and unload the gate engine (while `gate_busy` is unset);
+/// the residency lease's hook answers 409 (the test calls `Daemon::release` itself), so only the daemon gives that
+/// lease back.
 struct FakeQueue {
     s: Mutex<Sched>,
-    t0: std::time::Instant,
+    t0: Instant,
     unreachable: AtomicBool,
     hooks: AtomicUsize,
     ids: Mutex<Vec<u64>>,
+    gate: Arc<AtomicBool>,
+    gate_busy: AtomicBool,
 }
 
 impl FakeQueue {
-    fn new() -> Arc<Self> {
+    fn new(gate: Arc<AtomicBool>) -> Arc<Self> {
         let dev = |n: &str, kind, total| Device { name: n.into(), kind, label: None, total, margin: 0 };
         Arc::new(FakeQueue {
             s: Mutex::new(Sched::new(Resources {
@@ -115,10 +122,12 @@ impl FakeQueue {
                 lanes: vec!["gpu".into(), "llm".into()],
                 timing: Timing::default(),
             })),
-            t0: std::time::Instant::now(),
+            t0: Instant::now(),
             unreachable: AtomicBool::new(false),
             hooks: AtomicUsize::new(0),
             ids: Mutex::default(),
+            gate,
+            gate_busy: AtomicBool::new(false),
         })
     }
     fn now(&self) -> u64 {
@@ -137,7 +146,11 @@ impl FakeQueue {
             for h in hooks {
                 self.hooks.fetch_add(1, Ordering::SeqCst);
                 let proxy = s.get(h.lease).and_then(|i| i.holder.clone()).as_deref() == Some(queue::PROXY_HOLDER);
-                s.hook_result(h.lease, if proxy { Ok(()) } else { Err("HTTP 409".into()) }, now);
+                let unloads = proxy && !self.gate_busy.load(Ordering::SeqCst);
+                if unloads {
+                    self.gate.store(false, Ordering::SeqCst);
+                }
+                s.hook_result(h.lease, if unloads { Ok(()) } else { Err("HTTP 409".into()) }, now);
             }
             hooks = s.tick(now);
         }
@@ -149,6 +162,9 @@ impl FakeQueue {
     }
     fn holding(&self, holder: &str) -> bool {
         self.items().iter().any(|i| i.holder.as_deref() == Some(holder) && i.state == State::Running)
+    }
+    fn of(&self, holder: &str) -> Vec<Item> {
+        self.items().into_iter().filter(|i| i.holder.as_deref() == Some(holder)).collect()
     }
 }
 
@@ -319,7 +335,7 @@ fn rig_with(tag: &str, cfg: Config, avail: u64, mode: Mode) -> Rig {
     let sha = sha256_hex(&bytes);
     store.put_file(&sha, "png", &bytes).unwrap();
     let host = FakeHost::new(avail);
-    let q = FakeQueue::new();
+    let q = FakeQueue::new(host.gate.clone());
     let fake = FakeAdapter::new(host.clone(), mode);
     let mut adapters: BTreeMap<String, Arc<dyn Adapter>> = BTreeMap::new();
     adapters.insert("flux3-klein".into(), fake.clone());
@@ -579,12 +595,100 @@ async fn release_holds_while_pending_then_drains() {
     until(10, "waiting_gpu", || r.phase(ids[2]).is_some_and(|p| p.code == "waiting_gpu" && p.args["holder"] == "model")).await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn release_while_admitted_holds_then_yields() {
+    // the claim is granted and the guard is still settling (the engine is not up yet) when the chat model queues
+    let mut cfg = config("").tap_hold(20);
+    cfg.daemon.settle_s = 300;
+    let r = rig_with("rel-settle", cfg, 20_000, Mode::DoneAfter(1));
+    r.start();
+    let id = r.run();
+    until(30, "settling", || r.phase(id).is_some_and(|p| p.code == "settling")).await;
+    let lease = r.q.of("lab-engine")[0].id;
+    let waiter = r.q.acquire(NewLease { holder: "model".into(), needs: tower_queue::Needs { lanes: vec!["gpu".into()], ..Default::default() }, ..Default::default() }).await.unwrap();
+    let t0 = Instant::now();
+    assert!(r.d.release(Duration::ZERO, Some("model".into())).await.is_err(), "an admitted claim is held, not handed over");
+    let mut answered = false;
+    for _ in 0..30 {
+        sleep(Duration::from_secs(5)).await;
+        if t0.elapsed() < Duration::from_secs(20) {
+            assert!(r.q.items().iter().any(|i| i.id == lease && i.state == State::Running), "the same lease holds through the hold");
+        }
+        if r.d.release(Duration::ZERO, Some("model".into())).await.is_ok() {
+            answered = true;
+            break;
+        }
+    }
+    assert!(answered, "released after the hold");
+    assert!(t0.elapsed() >= Duration::from_secs(20), "held for hold_max_s");
+    until(10, "waiter granted", || r.q.items().iter().any(|i| i.id == waiter.id && i.state == State::Running)).await;
+    until(10, "waiting_gpu", || r.phase(id).is_some_and(|p| p.code == "waiting_gpu" && p.args["holder"] == "model")).await;
+    assert_eq!((r.status(id), r.host.starts()), (RunStatus::Pending, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn lost_residency_stops_the_engine_and_queues_again() {
+    let r = rig("lost", 50_000, Mode::DoneAfter(40));
+    r.start();
+    let a = r.run();
+    let b = r.run();
+    until(30, "running", || r.status(a) == RunStatus::Running).await;
+    let first = r.q.of("lab-engine")[0].id;
+    // the queue ends the residency lease behind the daemon's back
+    r.q.release(first).await.unwrap();
+    until(120, "engine stopped", || r.host.stops.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(r.status(a), RunStatus::Done, "the running run drained");
+    until(60, "b done", || r.status(b) == RunStatus::Done).await;
+    let leases = r.q.of("lab-engine");
+    assert_eq!(leases.len(), 2, "a new claim for the next run");
+    assert_eq!(r.host.starts(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn proxy_end_is_success_and_keeps_the_residency() {
+    let r = rig_with("proxy", config("").tap_evicts("local"), 50_000, Mode::DoneAfter(1));
+    r.host.gate.store(true, Ordering::SeqCst);
+    r.q.gate_busy.store(true, Ordering::SeqCst);
+    r.start();
+    let id = r.run();
+    // queued behind the own proxy lease: the blocker is the engine it evicts
+    until(30, "waiting_gpu", || r.phase(id).is_some_and(|p| p.code == "waiting_gpu" && p.args["holder"] == "local")).await;
+    let lease = r.q.of("lab-engine")[0].id;
+    // the gate unloads; the hook drops the proxy lease — the job is done, the residency keeps its place
+    r.q.gate_busy.store(false, Ordering::SeqCst);
+    until(120, "done", || r.status(id) == RunStatus::Done).await;
+    sleep(Duration::from_secs(40)).await;
+    assert_eq!(r.q.of("lab-engine").iter().map(|i| i.id).collect::<Vec<_>>(), [lease], "one residency lease, never re-acquired");
+    assert_eq!(r.q.of(queue::PROXY_HOLDER).len(), 1, "one proxy lease");
+    assert_eq!(r.host.starts(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_proxy_while_the_loaded_engine_holds_its_own_lease() {
+    let r = rig_with("proxy-leased", config("").tap_evicts("local"), 50_000, Mode::DoneAfter(1));
+    r.host.gate.store(true, Ordering::SeqCst);
+    let model = r.q.acquire(NewLease { holder: "model".into(), needs: tower_queue::Needs { lanes: vec!["gpu".into()], ..Default::default() }, ..Default::default() }).await.unwrap();
+    r.start();
+    let id = r.run();
+    until(30, "waiting_gpu", || r.phase(id).is_some_and(|p| p.code == "waiting_gpu" && p.args["holder"] == "model")).await;
+    sleep(Duration::from_secs(5)).await;
+    assert!(r.q.of(queue::PROXY_HOLDER).is_empty(), "the model's own lease gives the GPU back");
+    r.host.gate.store(false, Ordering::SeqCst);
+    r.q.release(model.id).await.unwrap();
+    until(60, "done", || r.status(id) == RunStatus::Done).await;
+}
+
 trait TapHold {
     fn tap_hold(self, s: u64) -> Self;
+    fn tap_evicts(self, engine: &str) -> Self;
 }
 impl TapHold for Config {
     fn tap_hold(mut self, s: u64) -> Self {
         self.daemon.hold_max_s = s;
+        self
+    }
+    fn tap_evicts(mut self, engine: &str) -> Self {
+        self.engines.get_mut("flux3-klein").unwrap().evicts = Some(engine.into());
         self
     }
 }

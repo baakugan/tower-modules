@@ -77,6 +77,8 @@ struct State {
     estate: EState,
     engine: Option<String>,
     lease: Option<u64>,
+    /// the residency lease is admitted (it holds the claim; its release hook may fire)
+    granted: bool,
     proxy: Option<u64>,
     since: Option<String>,
     current: Option<Current>,
@@ -98,6 +100,16 @@ pub struct Daemon {
     wake: Notify,
 }
 
+enum Settle {
+    Ok,
+    /// MemAvailable stayed short for settle_s
+    Short,
+    /// the run left `pending`
+    Gone,
+    /// the hold for a waiting holder ran out: give the claim to it
+    Yield(String),
+}
+
 enum Residency {
     Ready,
     /// the run left `pending` (cancelled) while the engine was being made resident
@@ -110,6 +122,12 @@ struct Paste {
     base: PathBuf,
     bbox: Box4,
     crop: Option<Box4>,
+}
+
+/// The item holds the GPU lane or memory on `dev` right now.
+fn holds_gpu(i: &tower_queue::Item, dev: &str) -> bool {
+    matches!(i.state, tower_queue::State::Granted | tower_queue::State::Running)
+        && i.current().is_some_and(|n| n.lanes.iter().any(|l| l == queue::LANE) || n.devices.get(dev).copied().unwrap_or(0) > 0)
 }
 
 fn grid(v: &Value) -> Option<Box4> {
@@ -131,6 +149,7 @@ impl Daemon {
                 estate: EState::Stopped,
                 engine: None,
                 lease: None,
+                granted: false,
                 proxy: None,
                 since: None,
                 current: None,
@@ -198,6 +217,7 @@ impl Daemon {
     async fn drop_leases(&self) {
         let (lease, proxy) = {
             let mut st = self.st();
+            st.granted = false;
             (st.lease.take(), st.proxy.take())
         };
         for id in [lease, proxy].into_iter().flatten() {
@@ -261,22 +281,39 @@ impl Daemon {
         }
     }
 
+    /// A live release request (the queue repeats a 409'd hook every 30 s; one it stopped repeating is dropped).
+    fn release_req(&self) -> Option<ReleaseReq> {
+        let mut st = self.st();
+        if st.release.as_ref().is_some_and(|r| r.last.elapsed() > RELEASE_STALE) {
+            st.release = None;
+        }
+        st.release.clone()
+    }
+
+    /// The holder the claim must go to now: a release request whose hold ran out.
+    fn release_due(&self) -> Option<String> {
+        self.release_req().filter(|r| r.first.elapsed() >= Duration::from_secs(self.cfg.daemon.hold_max_s)).map(|r| r.holder)
+    }
+
     /// Between runs: a release request (hold policy), a lost lease, idle stop.
     async fn housekeeping(&self) {
         let pending = self.store.count(RunStatus::Pending).unwrap_or(0);
-        let (resident, lease, release, idle) = {
-            let mut st = self.st();
-            if st.release.as_ref().is_some_and(|r| r.last.elapsed() > RELEASE_STALE) {
-                st.release = None;
-            }
-            (st.estate != EState::Stopped, st.lease, st.release.clone(), st.last_activity.elapsed())
+        let release = self.release_req();
+        let (resident, lease, idle) = {
+            let st = self.st();
+            (st.estate != EState::Stopped, st.lease, st.last_activity.elapsed())
         };
         if !resident {
             self.st().release = None;
             return;
         }
         if lease.is_none() {
-            self.stop_engine("lease_lost", None).await;
+            // the residency lease itself is gone (expired, or dropped by its hook): the engine must go too
+            let c = err::released_for(release.as_ref().map_or("queue", |r| r.holder.as_str()));
+            self.stop_engine("lease_lost", Some(&c)).await;
+            if pending > 0 {
+                let _ = self.store.set_pending_phases(Some(&c));
+            }
         } else if let Some(r) = release {
             let hold = Duration::from_secs(self.cfg.daemon.hold_max_s);
             if pending == 0 {
@@ -332,18 +369,19 @@ impl Daemon {
         let _ = self.store.set_pending_phases(None);
     }
 
-    /// Who holds what the residency waits for: a holder of the GPU lane / device, else RAM.
+    /// Who holds what the residency waits for: a holder of the GPU lane / device (the lab's own proxy lease stands
+    /// for the gate engine it evicts), else RAM.
     async fn blocker(&self, e: &EngineCfg, lease: u64) -> (Coded, String) {
         let items = self.queue.active().await.unwrap_or_default();
         let dev = e.device.as_deref().unwrap_or("");
-        let holder = items.iter().find(|i| {
-            i.id != lease
-                && matches!(i.state, tower_queue::State::Granted | tower_queue::State::Running)
-                && i.current().is_some_and(|n| n.lanes.iter().any(|l| l == queue::LANE) || n.devices.get(dev).copied().unwrap_or(0) > 0)
-        });
+        let proxy = self.st().proxy;
+        let holder = items.iter().find(|i| i.id != lease && holds_gpu(i, dev));
         match holder {
             Some(h) => {
-                let name = h.holder.clone().unwrap_or_else(|| h.name.clone());
+                let name = match (&e.evicts, Some(h.id) == proxy) {
+                    (Some(ev), true) => ev.clone(),
+                    _ => h.holder.clone().unwrap_or_else(|| h.name.clone()),
+                };
                 (err::waiting_gpu(dev, &name), name)
             }
             None => {
@@ -382,14 +420,26 @@ impl Daemon {
                 self.drop_leases().await;
                 return Residency::Failed(err::wait_timeout(d.max_wait_s / 60, &last_blocker));
             }
-            // a loaded gate engine on the same GPU: a proxy lease whose hook unloads it
+            // a gate engine loaded on the same GPU without a lease of its own: a proxy lease whose hook unloads it.
+            // Once that hook ran the proxy is done — success, not a loss: the residency lease keeps its place.
             if let Some(ev) = &e.evicts {
-                let no_proxy = self.st().proxy.is_none();
+                let (no_proxy, held) = {
+                    let st = self.st();
+                    (st.proxy.is_none(), st.lease)
+                };
                 if no_proxy && self.host.gate_loaded(ev).await {
-                    match self.queue.acquire(queue::proxy_lease(ev, d)).await {
-                        Ok(it) => self.st().proxy = Some(it.id),
+                    let dev = e.device.as_deref().unwrap_or("");
+                    let leased = match self.queue.active().await {
+                        Ok(items) => items.iter().any(|i| Some(i.id) != held && holds_gpu(i, dev)),
                         Err(QErr::Unreachable(_)) => return self.fail_closed().await,
-                        Err(QErr::Refused(m)) => self.log(format!("proxy lease refused: {m}")),
+                        Err(QErr::Refused(_)) => true,
+                    };
+                    if !leased {
+                        match self.queue.acquire(queue::proxy_lease(ev, d)).await {
+                            Ok(it) => self.st().proxy = Some(it.id),
+                            Err(QErr::Unreachable(_)) => return self.fail_closed().await,
+                            Err(QErr::Refused(m)) => self.log(format!("proxy lease refused: {m}")),
+                        }
                     }
                 }
             }
@@ -412,7 +462,7 @@ impl Daemon {
             };
             match self.queue.get(lease).await {
                 Err(QErr::Unreachable(_)) => return self.fail_closed().await,
-                Ok(it) if it.state == tower_queue::State::Running => {}
+                Ok(it) if it.state == tower_queue::State::Running => self.st().granted = true,
                 Ok(it) if it.state == tower_queue::State::Queued => {
                     let (p, b) = self.blocker(e, lease).await;
                     last_blocker = b;
@@ -420,21 +470,25 @@ impl Daemon {
                     sleep(TICK).await;
                     continue;
                 }
-                // finished (dropped by a hook, expired) or forgotten: acquire anew
+                // the residency lease itself finished (expired) or was forgotten: only this restarts admission
                 _ => {
-                    self.st().lease = None;
+                    self.forget_lease();
                     sleep(TICK).await;
                     continue;
                 }
             }
-            // granted: the proxy lease has done its job
+            // granted: the proxy lease has done its job (its hook usually dropped it already)
             let proxy = self.st().proxy.take();
             if let Some(p) = proxy {
                 let _ = self.queue.release(p).await;
             }
             match self.settle(run.id, need).await {
-                Some(true) => {}
-                Some(false) => {
+                Settle::Ok => {}
+                Settle::Yield(holder) => {
+                    self.yield_claim(run, &holder).await;
+                    continue;
+                }
+                Settle::Short => {
                     // short: give the claim back and queue again — never an instant fail
                     self.drop_leases().await;
                     let (_, free) = self.host.meminfo();
@@ -445,18 +499,35 @@ impl Daemon {
                     sleep(TICK).await;
                     continue;
                 }
-                None => {
+                Settle::Gone => {
                     self.drop_leases().await;
                     return Residency::Gone;
                 }
             }
-            // a release hook answered while settling (the lease was dropped): queue again
+            // the lease expired while settling: queue again
             if !matches!(self.queue.get(lease).await, Ok(it) if it.state == tower_queue::State::Running) {
-                self.st().lease = None;
+                self.forget_lease();
                 continue;
             }
             return self.start_engine(run, adapter).await;
         }
+    }
+
+    /// The residency lease ended on the queue's side: nothing to give back.
+    fn forget_lease(&self) {
+        let mut st = self.st();
+        st.lease = None;
+        st.granted = false;
+    }
+
+    /// The hold for a waiting holder ran out before the engine started: give the claim back and queue behind it.
+    async fn yield_claim(&self, run: &Run, holder: &str) {
+        self.drop_leases().await;
+        self.st().release = None;
+        let c = err::released_for(holder);
+        self.store.event("yield", Some(&run.engine), Some(run.id), Some(&c), Some(&self.mem()));
+        self.phase(run.id, c);
+        sleep(TICK).await;
     }
 
     async fn fail_closed(&self) -> Residency {
@@ -464,8 +535,8 @@ impl Daemon {
         Residency::Failed(err::bare("queue_unreachable"))
     }
 
-    /// Some(true) = MemAvailable ≥ need for 3 samples in a row; Some(false) = not within settle_s; None = cancelled.
-    async fn settle(&self, run: i64, need: u64) -> Option<bool> {
+    /// MemAvailable ≥ need for 3 samples in a row, within settle_s.
+    async fn settle(&self, run: i64, need: u64) -> Settle {
         let mut good = 0;
         let samples = self.cfg.daemon.settle_s.max(SETTLE_SAMPLES as u64);
         for i in 0..samples {
@@ -473,20 +544,23 @@ impl Daemon {
                 sleep(TICK).await;
             }
             if !self.still_pending(run) {
-                return None;
+                return Settle::Gone;
+            }
+            if let Some(h) = self.release_due() {
+                return Settle::Yield(h);
             }
             let (_, free) = self.host.meminfo();
             self.phase(run, err::settling(need, free));
             if free >= need {
                 good += 1;
                 if good >= SETTLE_SAMPLES {
-                    return Some(true);
+                    return Settle::Ok;
                 }
             } else {
                 good = 0;
             }
         }
-        Some(false)
+        Settle::Short
     }
 
     async fn start_engine(&self, run: &Run, adapter: &Arc<dyn Adapter>) -> Residency {
@@ -726,15 +800,23 @@ impl Daemon {
                 let st = self.st();
                 (st.lease, st.proxy)
             };
-            for (id, is_lease) in [(lease, true), (proxy, false)].into_iter().filter_map(|(i, l)| i.map(|i| (i, l))) {
-                if let Err(QErr::Refused(m)) = self.queue.renew(id).await {
-                    self.log(format!("lease {id} is gone: {m}"));
-                    let mut st = self.st();
-                    if is_lease && st.lease == Some(id) {
-                        st.lease = None;
-                    } else if !is_lease && st.proxy == Some(id) {
-                        st.proxy = None;
-                    }
+            if let Some(id) = proxy
+                && let Err(QErr::Refused(_)) = self.queue.renew(id).await
+            {
+                // its hook unloaded the gate engine and dropped it: done, not lost
+                let mut st = self.st();
+                if st.proxy == Some(id) {
+                    st.proxy = None;
+                }
+            }
+            if let Some(id) = lease
+                && let Err(QErr::Refused(m)) = self.queue.renew(id).await
+            {
+                self.log(format!("residency lease {id} is gone: {m}"));
+                let mut st = self.st();
+                if st.lease == Some(id) {
+                    st.lease = None;
+                    st.granted = false;
                 }
             }
         }
@@ -783,7 +865,8 @@ impl Daemon {
         let hold = Duration::from_secs(self.cfg.daemon.hold_max_s);
         let hold_left = {
             let mut st = self.st();
-            if st.estate == EState::Stopped {
+            // nothing held: a queued residency lease claims nothing yet
+            if st.estate == EState::Stopped && !st.granted {
                 return Ok(());
             }
             let now = Instant::now();
@@ -801,8 +884,11 @@ impl Daemon {
         self.wake();
         let t0 = Instant::now();
         loop {
-            if self.st().estate == EState::Stopped {
-                return Ok(());
+            {
+                let st = self.st();
+                if st.estate == EState::Stopped && !st.granted {
+                    return Ok(());
+                }
             }
             if t0.elapsed() >= wait {
                 return Err(0);
