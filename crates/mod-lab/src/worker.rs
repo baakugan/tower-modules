@@ -1029,17 +1029,14 @@ mod model_ext_tests {
     /// A model uploaded before the fix sits in the store as `.bin` — the run still stages it as `.glb`.
     #[test]
     fn a_bin_stored_model_is_staged_under_its_model_extension() {
-        let dir = std::env::temp_dir().join(format!("mod-lab-modelext-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("blob.bin");
+        let dir = tower_core::testkit::scratch("mod-lab-modelext");
+        let f = dir.path().join("blob.bin");
         std::fs::write(&f, b"glTF\x02\x00\x00\x00rest").unwrap();
         assert_eq!(model_ext_of(Some("Meshy_texture.GLB"), &f).as_deref(), Some("glb"));
         assert_eq!(model_ext_of(Some("chair.obj"), &f).as_deref(), Some("obj"));
         assert_eq!(model_ext_of(None, &f).as_deref(), Some("glb"), "GLB magic without a name");
         std::fs::write(&f, b"\x89PNG....").unwrap();
         assert_eq!(model_ext_of(Some("photo.png"), &f), None, "an image stays not-a-model");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -1681,14 +1678,12 @@ mod tests {
 
     /// Temp DB with core + lab schema (this module registered → its migrations run in `Db::open`), and
     /// one fake source picture in the file store. App-neutral: no app crate, no domain tables.
-    fn setup(tag: &str) -> (Arc<Db>, PathBuf, String) {
+    fn setup(tag: &str) -> (Arc<Db>, tower_core::testkit::TempDir, String) {
         crate::test_init();
-        let dir = std::env::temp_dir().join(format!("zwerk-lab-worker-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = Arc::new(Db::open(&dir.join("zwerk.db")).unwrap());
+        let dir = tower_core::testkit::scratch(&format!("zwerk-lab-worker-{tag}"));
+        let db = Arc::new(Db::open(&dir.path().join("zwerk.db")).unwrap());
         let sha = format!("{tag}{}", "a".repeat(56 - tag.len()));
-        let store = Store::new(&dir);
+        let store = Store::new(dir.path());
         let path = store.original_path(&sha, "png");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"source-png-bytes").unwrap();
@@ -1757,7 +1752,7 @@ mod tests {
             }
         });
 
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         collector.await.unwrap();
 
         let r = row(&db, id);
@@ -1772,7 +1767,6 @@ mod tests {
             assert!(seen.iter().any(|p| p == want), "phase '{want}' never seen; saw {seen:?}");
         }
         assert!(fake.stopped.load(Ordering::SeqCst) == false);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1781,11 +1775,10 @@ mod tests {
         let fake = Fake::new(HistoryMode::OkAfter);
         *fake.unload.lock().unwrap() = VecDeque::from([Unload::Busy]);
         let id = seed(&db, &sha, "pending", 0);
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         let r = row(&db, id);
         assert_eq!(r["status"], "pending", "409 must not consume the run");
         assert_eq!(r["phase"], "Chat-Modell antwortet noch");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1794,16 +1787,15 @@ mod tests {
         let fake = Fake::new(HistoryMode::Vanish);
         let id = seed(&db, &sha, "pending", 0);
 
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         let r = row(&db, id);
         assert_eq!((r["status"].as_str(), r["attempts"].as_i64()), (Some("pending"), Some(1)), "first vanish re-queues");
         assert_eq!(r["phase"], "Engine wurde beendet – neuer Versuch");
 
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         let r = row(&db, id);
         assert_eq!(r["status"], "error", "second failure errors the row");
         assert!(r["error"].as_str().unwrap().contains("Engine wurde beendet"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1812,16 +1804,15 @@ mod tests {
         let fake = Fake::new(HistoryMode::Oom);
         let id = seed(&db, &sha, "pending", 0);
 
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         let r = row(&db, id);
         assert_eq!((r["status"].as_str(), r["attempts"].as_i64()), (Some("pending"), Some(1)));
 
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         let r = row(&db, id);
         assert_eq!(r["status"], "error");
         let err = r["error"].as_str().unwrap().to_lowercase();
         assert!(err.contains("out of memory"), "error keeps the OOM text: {err}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1831,7 +1822,6 @@ mod tests {
         startup_reset(&db).unwrap();
         let r = row(&db, id);
         assert_eq!((r["status"].as_str(), r["error"].as_str()), (Some("error"), Some("zwerk neu gestartet")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1840,12 +1830,11 @@ mod tests {
         let fake = Fake::new(HistoryMode::OkAfter);
         *fake.mem.lock().unwrap() = VecDeque::from([10.0, 10.0, 10.0]);
         let id = seed(&db, &sha, "pending", 0);
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         let r = row(&db, id);
         assert_eq!(r["status"], "error");
         assert_eq!(r["error"], "zu wenig RAM frei");
         assert_eq!(fake.unload_calls.load(Ordering::SeqCst), 3, "unload + zwei re-entladungen vor dem dritten check");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1855,9 +1844,8 @@ mod tests {
         fake.active.store(true, Ordering::SeqCst);
         *fake.mem.lock().unwrap() = VecDeque::from([10.0, 10.0, 10.0]);
         let id = seed(&db, &sha, "pending", 0);
-        run_one(&db, &dir, &fake, id).await;
+        run_one(&db, dir.path(), &fake, id).await;
         assert_eq!(row(&db, id)["status"], "done", "a warm engine needs no free RAM");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1874,11 +1862,10 @@ mod tests {
         });
         // cfg: short job timeout so even if the cancel raced, the loop still settles
         let engine: Arc<dyn Engine> = fake.clone();
-        process(&db, &dir, &engine, &cfg(), reload_row(&db, id)).await;
+        process(&db, dir.path(), &engine, &cfg(), reload_row(&db, id)).await;
         cancel.await.unwrap();
         let r = row(&db, id);
         assert_eq!(r["status"], "cancelled", "worker must not write over a cancelled row");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ── queue mode (ZWERK_LAB_QUEUE=on) against the real pure scheduler ────────────────────────────
@@ -1897,7 +1884,7 @@ mod tests {
         let (db, dir, sha) = setup("qgrant");
         let fake = Fake::new(HistoryMode::OkAfter).with_queue();
         let id = seed(&db, &sha, "pending", 0);
-        run_q(&db, &dir, &fake, id).await;
+        run_q(&db, dir.path(), &fake, id).await;
         assert_eq!(row(&db, id)["status"], "done");
         assert_eq!(fake.unload_calls.load(Ordering::SeqCst), 0, "granted run must not POST /_gate/unload itself");
         let items = fake.q_items();
@@ -1908,7 +1895,6 @@ mod tests {
         assert_eq!(j.steps[0].lanes, vec!["gpu".to_string(), "llm".to_string()]);
         assert_eq!(j.meta.as_ref().and_then(|m| m["origin"].as_str()), Some(ORIGIN), "the Jobs table shows where the run came from");
         assert_eq!(j.steps[0].devices.get("gpu0"), Some(&NEED_GPU0_MIB));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1917,7 +1903,7 @@ mod tests {
         let fake = Fake::new(HistoryMode::OkAfter).with_queue();
         fake.model.store(true, Ordering::SeqCst); // chat model loaded
         let id = seed(&db, &sha, "pending", 0);
-        run_q(&db, &dir, &fake, id).await;
+        run_q(&db, dir.path(), &fake, id).await;
         assert_eq!(row(&db, id)["status"], "done");
         assert_eq!(fake.unload_calls.load(Ordering::SeqCst), 0, "the daemon's hook unloads, not the worker");
         assert_eq!(fake.hooks_fired.load(Ordering::SeqCst), 1, "model lease hook fired once");
@@ -1927,7 +1913,6 @@ mod tests {
         assert_eq!(lease.meta.as_ref().and_then(|m| m["origin"].as_str()), Some(ORIGIN), "the proxy lease names its source too");
         assert!(lease.hook.as_ref().unwrap().url.ends_with("/_gate/unload?wait=100"));
         assert_eq!((lease.state, lease.reason.as_deref()), (tower_queue::State::Done, Some("released by hook")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1935,10 +1920,9 @@ mod tests {
         let (db, dir, sha) = setup("qdown");
         let fake = Fake::new(HistoryMode::OkAfter); // no queue: every q_* is Unreachable
         let id = seed(&db, &sha, "pending", 0);
-        run_q(&db, &dir, &fake, id).await;
+        run_q(&db, dir.path(), &fake, id).await;
         assert_eq!(row(&db, id)["status"], "done");
         assert_eq!(fake.unload_calls.load(Ordering::SeqCst), 1, "fallback = own model unload as before");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1958,12 +1942,11 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(30)).await;
             cdb.write(|c| Ok(c.execute("UPDATE lab_runs SET status = 'cancelled' WHERE run_id = ?", [id])?)).unwrap();
         });
-        run_q(&db, &dir, &fake, id).await;
+        run_q(&db, dir.path(), &fake, id).await;
         cancel.await.unwrap();
         assert_eq!(row(&db, id)["status"], "cancelled");
         let job = fake.q_items().into_iter().find(|i| i.kind == tower_queue::Kind::Job).unwrap();
         assert_eq!(job.state, tower_queue::State::Cancelled, "the queue job follows the row");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1972,13 +1955,12 @@ mod tests {
         let fake = Fake::new(HistoryMode::Oom).with_queue();
         fake.sleep_ms.store(8, Ordering::SeqCst);
         let id = seed(&db, &sha, "pending", 1); // second attempt: OOM errors the row
-        run_q(&db, &dir, &fake, id).await;
+        run_q(&db, dir.path(), &fake, id).await;
         assert_eq!(row(&db, id)["status"], "error");
         assert!(fake.renews.load(Ordering::SeqCst) >= 1, "running job renewed at least once");
         let job = fake.q_item(1);
         assert_eq!(job.state, tower_queue::State::Failed);
         assert!(job.reason.unwrap().to_lowercase().contains("out of memory"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1987,11 +1969,10 @@ mod tests {
         let fake = Fake::new(HistoryMode::OkAfter).with_queue();
         fake.active.store(true, Ordering::SeqCst);
         let id = seed(&db, &sha, "pending", 0);
-        run_q(&db, &dir, &fake, id).await;
+        run_q(&db, dir.path(), &fake, id).await;
         assert_eq!(row(&db, id)["status"], "done");
         assert_eq!(fake.q_item(1).steps[0], job_needs(true, "gpu0"));
         assert!(job_needs(true, "gpu0").devices.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `<PREFIX>_LAB_GPU` moves the cold-run device claim to the card ComfyUI runs on (two-engine Tower:
@@ -2018,7 +1999,7 @@ mod tests {
         let c = Config { idle_stop: Duration::from_millis(20), ..cfg() };
         let db2: Arc<Db> = db.clone();
         let fake2: Arc<dyn Engine> = fake.clone();
-        let loop_dir = dir.clone();
+        let loop_dir = dir.path().to_path_buf();
         let loop_task = tokio::spawn(async move {
             run_loop(db2, loop_dir, fake2, c).await;
         });
@@ -2026,7 +2007,6 @@ mod tests {
         loop_task.abort();
         assert!(fake.stopped.load(Ordering::SeqCst), "unit stopped after the idle window");
         assert!(crate::runs::worker_alive(&db).unwrap(), "the loop keeps the heartbeat fresh");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// END-TO-END: the real Process path against a REAL Blender and a REAL `.glb`. Gated: set
@@ -2040,17 +2020,16 @@ mod tests {
             return;
         };
         crate::test_init();
-        let dir = std::env::var_os("TW_LAB_E2E_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join(format!("zwerk-lab-factorize-e2e-{}", std::process::id())));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (dir, _e2e_guard) = match std::env::var_os("TW_LAB_E2E_DIR") {
+            Some(p) => (PathBuf::from(p), None),
+            None => { let g = tower_core::testkit::scratch("zwerk-lab-factorize-e2e"); (g.path().to_path_buf(), Some(g)) }
+        };
         let db = Arc::new(Db::open(&dir.join("zwerk.db")).unwrap());
 
         // store the real model under a fixed sha and register it in `files` (as the upload route would)
         let bytes = std::fs::read(&glb).unwrap();
         let sha = format!("e2efactorize{}", "0".repeat(64 - "e2efactorize".len()));
-        let store = Store::new(&dir);
+        let store = Store::new(dir.clone());
         let mpath = store.original_path(&sha, "glb");
         std::fs::create_dir_all(mpath.parent().unwrap()).unwrap();
         std::fs::write(&mpath, &bytes).unwrap();
@@ -2114,7 +2093,6 @@ mod tests {
         assert_eq!(fake.polls.load(Ordering::SeqCst), 0, "no ComfyUI /history polling");
         // keep the scratch dir for inspection (TW_LAB_E2E_DIR); clean only the shared temp default
         if std::env::var_os("TW_LAB_E2E_DIR").is_none() {
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }

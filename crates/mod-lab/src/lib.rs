@@ -858,10 +858,8 @@ mod web {
 
         #[tokio::test]
         async fn a_model_over_the_kernel_body_limit_uploads() {
-            let dir = std::env::temp_dir().join(format!("mod-lab-upload-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let host = host(&dir);
+            let dir = tower_core::testkit::scratch("mod-lab-upload");
+            let host = host(dir.path());
             let inst = Arc::new(LabInstance { app: "triebwerk", env_prefix: "TW", surface: crate::LabSurface::Page, permission: None });
             let (boundary, body) = multipart_model(48 * MB); // over the kernel's 40 MB, under MAX_UPLOAD
 
@@ -880,9 +878,8 @@ mod web {
             assert_eq!(st, StatusCode::OK, "a 48 MB model must upload: {v}");
             let sha = v["sha"].as_str().unwrap_or_default();
             assert_eq!(sha.len(), 64, "a stored sha comes back: {v}");
-            assert!(dir.join("files").join(&sha[..2]).join(format!("{sha}.glb")).exists(), "the model is stored under its own extension, not .bin");
+            assert!(dir.path().join("files").join(&sha[..2]).join(format!("{sha}.glb")).exists(), "the model is stored under its own extension, not .bin");
             assert_eq!(v["ext"], "glb", "the upload answers the model extension: {v}");
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }

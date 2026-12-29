@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn dry_run_writes_nothing_apply_splits_by_identity_and_is_idempotent() {
         let t = testutil::db();
-        let p = legacy_fixture(&t.dir);
+        let p = legacy_fixture(&t.dir());
         let mut z = testutil::zeitwerk();
         z.newsletter.subscriber_source = Some(p.newsletter_dir.clone());
         let map = HostMap { clients: HashMap::from([("n-anna".into(), (7, "Anna".into()))]), orders: HashMap::from([("p-1".into(), (70, Some(8)))]) };

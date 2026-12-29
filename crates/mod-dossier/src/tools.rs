@@ -596,14 +596,14 @@ mod tests {
         let t = testutil::db();
         mk(&t.db, "ART.D UG", "art-d-ug", None);
         set(&t.db, json!({"entity": "art-d-ug", "key": "register_number", "value": "HRB 1"})).unwrap();
-        let f = t.dir.join("hr-auszug.pdf");
+        let f = t.dir().join("hr-auszug.pdf");
         std::fs::write(&f, b"%PDF-1.4 fake register extract").unwrap();
-        let r1 = attach(&t.db, &t.dir, &DossierInstance::private(), "mcp:test", &json!({"entity": "art-d-ug", "path": f.to_str().unwrap()})).unwrap();
+        let r1 = attach(&t.db, &t.dir(), &DossierInstance::private(), "mcp:test", &json!({"entity": "art-d-ug", "path": f.to_str().unwrap()})).unwrap();
         assert_eq!(r1["deduped"], false);
-        let r2 = attach(&t.db, &t.dir, &DossierInstance::private(), "mcp:test", &json!({"entity": "art-d-ug", "path": f.to_str().unwrap()})).unwrap();
+        let r2 = attach(&t.db, &t.dir(), &DossierInstance::private(), "mcp:test", &json!({"entity": "art-d-ug", "path": f.to_str().unwrap()})).unwrap();
         assert_eq!((r2["deduped"].as_bool(), r2["batch"].is_null(), &r2["document"]), (Some(true), true, &r1["document"]));
         // the same file again, now as the document backing register_number: no second documents row, fact linked
-        let r3 = attach(&t.db, &t.dir, &DossierInstance::private(), "mcp:test", &json!({"entity": "art-d-ug", "path": f.to_str().unwrap(), "fact_key": "register_number"})).unwrap();
+        let r3 = attach(&t.db, &t.dir(), &DossierInstance::private(), "mcp:test", &json!({"entity": "art-d-ug", "path": f.to_str().unwrap(), "fact_key": "register_number"})).unwrap();
         assert_eq!(r3["document"], r1["document"]);
         let fr = t.db.read(|c| fact(c, &DossierInstance::private(), &json!({"entity": "art-d-ug", "key": "register_number"}))).unwrap();
         assert_eq!(fr["current"][0]["document"], r1["document"]);

@@ -36,3 +36,4 @@ tower-queue.workspace = true
 [dev-dependencies]
 # the HTTP route tests drive the module router in-process (`oneshot`) — same dep as mod-mail's tests.
 tower = { version = "0.5", features = ["util"] }
+tower-core = { workspace = true, features = ["testkit"] }

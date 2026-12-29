@@ -77,8 +77,7 @@ mod tests {
 
     #[test]
     fn skips_dotfiles_and_rust_and_sorts() {
-        let d = std::env::temp_dir().join(format!("modlab-embed-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
+        let d = tower_core::testkit::scratch("modlab-embed");
         for (p, body) in [
             ("zeta/main.js", "z"),
             ("alpha/sub/b.css", "b"),
@@ -89,18 +88,17 @@ mod tests {
             ("alpha/.git/config", "no"),
             (".hidden/main.js", "no"),
         ] {
-            let f = d.join(p);
+            let f = d.path().join(p);
             fs::create_dir_all(f.parent().unwrap()).unwrap();
             fs::write(f, body).unwrap();
         }
-        fs::write(d.join("stray.txt"), "not an experiment").unwrap();
-        let got: Vec<(String, String)> = files(&d).into_iter().map(|(s, r, _)| (s, r)).collect();
+        fs::write(d.path().join("stray.txt"), "not an experiment").unwrap();
+        let got: Vec<(String, String)> = files(d.path()).into_iter().map(|(s, r, _)| (s, r)).collect();
         let want = [("alpha", "a.html"), ("alpha", "sub/b.css"), ("zeta", "main.js")];
         assert_eq!(got, want.map(|(s, r)| (s.to_string(), r.to_string())));
-        let src = render(&d);
+        let src = render(d.path());
         assert!(src.starts_with("pub static ASSETS: &[(&str, &str, &[u8])] = &[\n") && src.ends_with("];\n"));
         assert_eq!(src.lines().count(), 5, "{src}");
-        assert_eq!(src, render(&d), "deterministic");
-        let _ = fs::remove_dir_all(&d);
+        assert_eq!(src, render(d.path()), "deterministic");
     }
 }
