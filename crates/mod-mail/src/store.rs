@@ -875,7 +875,7 @@ mod tests {
     fn digest_changes_on_any_recipient_content_or_attachment_edit() {
         let t = testutil::db();
         let z = testutil::zeitwerk();
-        let f = t.dir.join("offer.pdf");
+        let f = t.dir().join("offer.pdf");
         std::fs::write(&f, b"v1").unwrap();
         import(&t, &z, json!([{"id": "d", "name": "Anna", "to": "a@b.de", "placeholders": {"gutschein": "1"}, "attachments": [f.to_string_lossy()]}]));
         let dg = |t: &testutil::TempDb| t.db.read(|c| render_digest(c, &z, &get_mail(c, "d")?.unwrap())).unwrap();
@@ -913,7 +913,7 @@ mod tests {
         import(&t, &z, json!([
             {"id": "m", "to": "a@b.de", "placeholders": {"gutschein": "1"}, "attachments": ["C:/Users/x/missing.pdf"]},
             {"id": "n", "to": "a@b.de", "placeholders": {"gutschein": "1"}, "attachments": ["a", "b", "c", "d", "e", "f"]},
-            {"id": "o", "to": "a@b.de", "placeholders": {"gutschein": "1"}, "attachments": [t.dir.to_string_lossy()]}]));
+            {"id": "o", "to": "a@b.de", "placeholders": {"gutschein": "1"}, "attachments": [t.dir().to_string_lossy()]}]));
         let e = |id: &str| t.db.read(|c| get_mail(c, id)).unwrap().unwrap().errors;
         assert!(e("m")[0].contains("attachment not found"));
         assert!(e("n")[0].contains("too many attachments"));

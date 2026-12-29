@@ -469,7 +469,7 @@ pub(crate) mod tests {
     fn test_mail_carries_the_rows_attachments() {
         let z = live();
         let t = setup(&z);
-        let pdf = t.dir.join("Anlage.pdf");
+        let pdf = t.dir().join("Anlage.pdf");
         std::fs::write(&pdf, b"PDF").unwrap();
         t.db.write(|c| store::add_mails(c, &z, &json!([{"id": "a1", "to": "anna@example.com", "cc": "c@example.com", "placeholders": {"gutschein": "ZW-1"}, "attachments": [pdf.to_string_lossy()]}]), None)).unwrap();
         let f = FakeTransport::new();
@@ -483,7 +483,7 @@ pub(crate) mod tests {
     fn reply_row_sends_threading_headers_and_logo_inline() {
         let mut z = live();
         let t = setup(&z);
-        let logo = t.dir.join("red-signature.png");
+        let logo = t.dir().join("red-signature.png");
         std::fs::write(&logo, b"PNG").unwrap();
         z.identities[0].logo = Some(logo);
         t.db.write(|c| store::add_mails(c, &z, &json!([{"id": "r1", "to": "a@b.de", "subject": "Re: Frage", "body": "Antwort\n\n{logo}\n\nGruß",

@@ -30,3 +30,4 @@ modlab-embed = { path = "../modlab-embed" }
 [dev-dependencies]
 # the HTTP route tests drive the module router in-process (`oneshot`) — same dep as mod-lab's tests.
 tower = { version = "0.5", features = ["util"] }
+tower-core = { workspace = true, features = ["testkit"] }

@@ -918,7 +918,7 @@ pub(crate) mod tests {
             tag += 1;
         }
         let mut cl = Client::new(crate::imap::tests::Fake { rx: std::io::Cursor::new(s), tx: vec![] }).unwrap();
-        let r = sync_with(&t.db, &t.dir, &mut cl, &["INBOX"], MAX_PER_RUN).unwrap();
+        let r = sync_with(&t.db, &t.dir(), &mut cl, &["INBOX"], MAX_PER_RUN).unwrap();
         (r, cl.sent.clone())
     }
 
@@ -938,7 +938,7 @@ pub(crate) mod tests {
         assert_eq!(count as u64, n);
         // raw .eml stored in tower-files
         let sha: String = t.db.read(|c| Ok(c.query_row("SELECT raw_sha FROM mail_inbox WHERE uid = 1", [], |r| r.get(0))?)).unwrap();
-        assert!(t.dir.join("files").join(&sha[..2]).join(format!("{sha}.eml")).exists());
+        assert!(t.dir().join("files").join(&sha[..2]).join(format!("{sha}.eml")).exists());
         // a UIDVALIDITY change re-syncs into NEW rows (never onto the old ones)
         let (r3, _) = scripted_sync(&t, 78, 0);
         assert_eq!((r3["added"].as_u64(), r3["mailboxes"][0]["resync"].as_bool()), (Some(n), Some(true)));

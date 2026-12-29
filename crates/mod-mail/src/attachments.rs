@@ -326,36 +326,34 @@ mod tests {
         let t = crate::testutil::db();
         let raw = fixtures().into_iter().find(|(n, _)| n.starts_with("07-")).unwrap().1;
         let p = inbox::parse(&raw, &inbox::default_accounts()).unwrap();
-        let r = t.db.write(|c| save(c, &t.dir, "zwerk", &GateCfg::default(), &raw, &p.attachments, &t.dir.join("q"))).unwrap();
+        let r = t.db.write(|c| save(c, &t.dir(), "zwerk", &GateCfg::default(), &raw, &p.attachments, &t.dir().join("q"))).unwrap();
         assert_eq!(r.len(), 1);
         match scanner() {
             Ok(_) => {
                 assert_eq!(r[0]["saved"], true, "{r:?}");
                 let sha = r[0]["sha"].as_str().unwrap();
                 assert_eq!(r[0]["token"].as_str().unwrap(), format!("@zwerk/file:{sha}"));
-                assert!(t.dir.join("files").join(&sha[..2]).join(format!("{sha}.pdf")).exists());
+                assert!(t.dir().join("files").join(&sha[..2]).join(format!("{sha}.pdf")).exists());
             }
             Err(why) => assert_eq!((r[0]["saved"].as_bool(), r[0]["reason"].as_str()), (Some(false), Some(why.as_str()))),
         }
         // a forward never saves, scanner or not
         let raw = fixtures().into_iter().find(|(n, _)| n.starts_with("03-")).unwrap().1;
         let p = inbox::parse(&raw, &inbox::default_accounts()).unwrap();
-        let r = t.db.write(|c| save(c, &t.dir, "zwerk", &GateCfg::default(), &raw, &p.attachments, &t.dir.join("q"))).unwrap();
+        let r = t.db.write(|c| save(c, &t.dir(), "zwerk", &GateCfg::default(), &raw, &p.attachments, &t.dir().join("q"))).unwrap();
         assert!(r.iter().all(|x| x["saved"] == false && x["reason"].as_str().unwrap().contains("origin unverifiable")), "{r:?}");
-        assert!(std::fs::read_dir(t.dir.join("q")).map(|d| d.count()).unwrap_or(0) == 0, "quarantine is emptied");
+        assert!(std::fs::read_dir(t.dir().join("q")).map(|d| d.count()).unwrap_or(0) == 0, "quarantine is emptied");
     }
 
     /// EICAR through the real scanner (skipped when ClamAV is not installed).
     #[test]
     fn clamav_flags_eicar() {
         let Ok(sc) = scanner() else { return };
-        let dir = std::env::temp_dir().join(format!("mod-mail-eicar-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("eicar.txt");
+        let dir = tower_core::testkit::scratch("mod-mail-eicar");
+        let f = dir.path().join("eicar.txt");
         // split so the source file itself is not a signature hit
         std::fs::write(&f, format!("{}{}", r"X5O!P%@AP[4\PZX54(P^)7CC)7}$", "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")).unwrap();
         let r = scan(&sc, &f);
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(r.contains("Eicar"), "{r}");
     }
 }

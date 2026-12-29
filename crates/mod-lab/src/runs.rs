@@ -954,14 +954,12 @@ mod subject_tests {
 
     /// Temp DB with the core + lab schema and one fake file in the store — app-neutral: no app crate,
     /// no `products` table, no domain rows (mirrors the worker tests' `setup`).
-    fn setup(tag: &str) -> (Db, PathBuf, String) {
+    fn setup(tag: &str) -> (Db, tower_core::testkit::TempDir, String) {
         crate::test_init();
-        let dir = std::env::temp_dir().join(format!("zwerk-lab-runs-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = Db::open(&dir.join("zwerk.db")).unwrap();
+        let dir = tower_core::testkit::scratch(&format!("zwerk-lab-runs-{tag}"));
+        let db = Db::open(&dir.path().join("zwerk.db")).unwrap();
         let sha = format!("{tag}{}", "b".repeat(56 - tag.len()));
-        let path = Store::new(&dir).original_path(&sha, "png");
+        let path = Store::new(dir.path()).original_path(&sha, "png");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"source-png-bytes").unwrap();
         db.write(|c| {
@@ -988,9 +986,8 @@ mod subject_tests {
         assert_eq!(run["artikel_no"], 0);
         assert_eq!(run["source_sha"], sha);
         // the output path is product-free and under <data>/lab/runs/<run_id>/
-        let out = run["output_path"].as_str().map(PathBuf::from).unwrap_or_else(|| output_path(&dir, id));
+        let out = run["output_path"].as_str().map(PathBuf::from).unwrap_or_else(|| output_path(dir.path(), id));
         assert!(out.ends_with(Path::new("lab").join("runs").join(id.to_string()).join("out.png")), "output under the run dir: {}", out.display());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A product-free run may never land on a product: `apply`, `apply_many` and `new_product` all
@@ -1002,14 +999,13 @@ mod subject_tests {
         let req = NewRun { artikel_no: 0, tool: "freisteller".into(), upload_sha: Some(sha), ..Default::default() };
         let (id, _) = enqueue(&db, &req, "tester").unwrap();
         for (what, err) in [
-            ("apply", apply(&db, &dir, id, "append", "tester").unwrap_err().to_string()),
-            ("apply_many", apply_many(&db, &dir, &[id], "append", "tester").unwrap_err().to_string()),
-            ("new_product", new_product(&db, &dir, id, None, "tester").unwrap_err().to_string()),
+            ("apply", apply(&db, dir.path(), id, "append", "tester").unwrap_err().to_string()),
+            ("apply_many", apply_many(&db, dir.path(), &[id], "append", "tester").unwrap_err().to_string()),
+            ("new_product", new_product(&db, dir.path(), id, None, "tester").unwrap_err().to_string()),
         ] {
             assert!(err.contains("kein Produkt als Gegenstand"), "{what} must hint the download: {err}");
             assert!(!err.contains("Ausgabedatei fehlt"), "{what} must check the subject before the file: {err}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Mirror and delete (one run or a whole group card) are undo steps of the user (ADR 0062): Cmd+Z
@@ -1020,7 +1016,7 @@ mod subject_tests {
         // a decodable picture in place of the fixture's bytes, and the one product row the mirror looks up
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_fn(2, 1, |x, _| image::Rgb([x as u8 * 255, 0, 0])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        std::fs::write(Store::new(&dir).original_path(&sha, "png"), png.into_inner()).unwrap();
+        std::fs::write(Store::new(dir.path()).original_path(&sha, "png"), png.into_inner()).unwrap();
         db.write(|c| Ok(c.execute_batch("CREATE TABLE products (id INTEGER PRIMARY KEY, artikel_no INTEGER NOT NULL, deleted_at TEXT); INSERT INTO products (id, artikel_no) VALUES (7, 4711);")?)).unwrap();
         let live = || -> Vec<i64> {
             db.read(|c| Ok(c.prepare("SELECT run_id FROM lab_runs WHERE deleted_at IS NULL ORDER BY run_id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)).unwrap()
@@ -1028,26 +1024,25 @@ mod subject_tests {
         let undo = |b: i64| db.write(|c| write::undo(c, "alice", b)).unwrap();
         let req = |op: &str| TransformReq { artikel_no: 4711, op: op.into(), upload_sha: Some(sha.clone()), ..Default::default() };
 
-        let (ids, mirrored) = transform_many(&db, &dir, &[req("flip_h"), req("flip_v")], "alice").unwrap();
+        let (ids, mirrored) = transform_many(&db, dir.path(), &[req("flip_h"), req("flip_v")], "alice").unwrap();
         assert_eq!(live(), ids);
         // a group card goes in one call, one step
-        let gone = delete_runs(&db, &dir, &ids, "alice").unwrap().expect("a batch");
+        let gone = delete_runs(&db, dir.path(), &ids, "alice").unwrap().expect("a batch");
         assert!(live().is_empty());
         let touched = undo(gone);
         assert_eq!(touched, ids.iter().map(|&i| (RUNS_ENTITY.to_string(), i)).rev().collect::<Vec<_>>());
         assert_eq!(live(), ids);
         // a running run refuses the whole call: nothing is deleted, no step is left
         db.write(|c| Ok(c.execute("UPDATE lab_runs SET status = 'running' WHERE run_id = ?", [ids[1]])?)).unwrap();
-        assert!(delete_runs(&db, &dir, &ids, "alice").is_err());
+        assert!(delete_runs(&db, dir.path(), &ids, "alice").is_err());
         assert_eq!(live(), ids);
         db.write(|c| Ok(c.execute("UPDATE lab_runs SET status = 'done' WHERE run_id = ?", [ids[1]])?)).unwrap();
         // undoing the mirror trashes the runs it made (one deleted meanwhile stays deleted); the purge takes their folders
-        delete_runs(&db, &dir, &ids[..1], "alice").unwrap().unwrap();
+        delete_runs(&db, dir.path(), &ids[..1], "alice").unwrap().unwrap();
         undo(mirrored.expect("a batch"));
         assert!(live().is_empty());
         let rows: i64 = db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM lab_runs", [], |r| r.get(0))?)).unwrap();
         assert_eq!(rows, 2, "soft-deleted, not dropped: the run ids are not handed out again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `artikel_no = 0` with neither an upload nor a chained run is refused, app-neutral.
@@ -1057,7 +1052,6 @@ mod subject_tests {
         let req = NewRun { artikel_no: 0, tool: "freisteller".into(), ..Default::default() };
         let err = enqueue(&db, &req, "tester").unwrap_err().to_string();
         assert!(err.contains("upload_sha"), "message names the missing upload: {err}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A Process tool (`factorize`) validates its OWN params (directions/target_px/post) instead of a
@@ -1103,6 +1097,5 @@ mod subject_tests {
         // wrong app: factorize is offered only in triebwerk, not zwerk
         let err = enqueue(&db, &NewRun { app: Some("zwerk".into()), ..base.clone() }, "tester").unwrap_err().to_string();
         assert!(err.contains("nicht freigeschaltet"), "app check names the refusal: {err}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

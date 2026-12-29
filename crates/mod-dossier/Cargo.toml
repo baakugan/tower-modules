@@ -23,3 +23,6 @@ serde_yaml.workspace = true
 tower-core.workspace = true
 # documents + images (content-addressed store, thumbnails), attached like mod-cases' case_attach
 tower-files.workspace = true
+
+[dev-dependencies]
+tower-core = { workspace = true, features = ["testkit"] }
