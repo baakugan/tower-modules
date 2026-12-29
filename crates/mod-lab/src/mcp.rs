@@ -160,12 +160,7 @@ pub fn tools() -> Vec<McpTool> {
                 let id = a["run_id"].as_i64().ok_or_else(|| anyhow!("run_id (integer) required"))?;
                 let name = a["action"].as_str().ok_or_else(|| anyhow!("action required"))?;
                 let out = runs::outs(inst.app, block(runs::fetch(inst, &[id]))?)?.pop().expect("one run");
-                let entity = out.run.subject.as_ref().map(|s| s.entity.as_str()).unwrap_or_default();
-                let act = inst.action(name, entity).ok_or_else(|| {
-                    let have: Vec<&str> = inst.subject_actions.iter().filter(|x| x.entity == entity).map(|x| x.id).collect();
-                    anyhow!("no action '{name}' on {entity} runs (available: {})", if have.is_empty() { "none".to_string() } else { have.join(", ") })
-                })?;
-                (act.run)(c.db, c.data, c.actor, &out)
+                inst.run_action(c.db, c.data, c.actor, name, &out)
             },
         },
     ]

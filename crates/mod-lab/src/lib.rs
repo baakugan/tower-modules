@@ -91,6 +91,8 @@ pub struct SubjectAction {
     pub entity: &'static str,
     /// i18n key of the button label.
     pub label_key: &'static str,
+    /// The tools whose results it is offered on (e.g. `&["umfaerben"]`); empty = every tool.
+    pub tools: &'static [&'static str],
     /// `(db, data dir, actor, run)` → result object.
     pub run: fn(&tower_core::Db, &std::path::Path, &str, &RunOut) -> anyhow::Result<Value>,
 }
@@ -116,9 +118,26 @@ impl LabInstance {
     pub fn client(&self) -> LabClient {
         LabClient::new(&self.lab_url())
     }
-    /// The subject action `id` offered on `entity`.
-    pub fn action(&self, id: &str, entity: &str) -> Option<&'static SubjectAction> {
-        self.subject_actions.iter().find(|a| a.id == id && a.entity == entity)
+    /// Run the subject action `id` on a finished run: it must be declared for the run's subject entity
+    /// (plain error naming the available ones otherwise) and offered for the run's tool (code
+    /// `tool_input_mismatch` otherwise).
+    pub fn run_action(&self, db: &tower_core::Db, data: &std::path::Path, actor: &str, id: &str, out: &RunOut) -> anyhow::Result<Value> {
+        let entity = out.run.subject.as_ref().map(|s| s.entity.as_str()).unwrap_or_default();
+        let a = self.subject_actions.iter().find(|a| a.id == id && a.entity == entity).ok_or_else(|| {
+            let have: Vec<&str> = self.subject_actions.iter().filter(|x| x.entity == entity).map(|x| x.id).collect();
+            anyhow::anyhow!("no action '{id}' on {entity} runs (available: {})", if have.is_empty() { "none".to_string() } else { have.join(", ") })
+        })?;
+        if !a.offered_for(&out.run.tool) {
+            return Err(CodedError::bare("tool_input_mismatch").context(format!("action '{id}' is offered only on runs of: {}", a.tools.join(", "))));
+        }
+        (a.run)(db, data, actor, out)
+    }
+}
+
+impl SubjectAction {
+    /// Is the action offered on a result of `tool`?
+    pub fn offered_for(&self, tool: &str) -> bool {
+        self.tools.is_empty() || self.tools.contains(&tool)
     }
 }
 

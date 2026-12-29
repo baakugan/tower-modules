@@ -66,6 +66,17 @@ UPDATE lab_runs SET subject_id = product_id;",
     Migration { name: "005_lab_outputs", sql: "ALTER TABLE lab_runs ADD COLUMN outputs_json TEXT;" },
 ];
 
+/// The tool id of an old row: migration 003 renamed the three first mode names, the mapping here holds for any
+/// row that still carries one.
+fn tool_of(tool: &str) -> &str {
+    match tool {
+        "nobg" => "freisteller",
+        "edit" => "bearbeiten",
+        "color" => "umfaerben",
+        t => t,
+    }
+}
+
 /// The engine the old worker used for a tool (it recorded none for flips and factorize runs).
 fn engine_of(tool: &str, params: &Value) -> String {
     match tool {
@@ -199,6 +210,7 @@ pub async fn import(db: &Db, data: &Path, app: &str, lab: &LabClient) -> Result<
     }
     let mut runs = Vec::with_capacity(rows.len());
     for r in &rows {
+        let tool = tool_of(&r.tool);
         runs.push(ImportRun {
             legacy_ref: format!("{app}:{}", r.run_id),
             app: app.to_string(),
@@ -206,8 +218,8 @@ pub async fn import(db: &Db, data: &Path, app: &str, lab: &LabClient) -> Result<
             subject: subject_of(db, r)?,
             image_pos: r.params["image"].as_i64().unwrap_or(0),
             source_sha: r.source_sha.clone(),
-            tool: r.tool.clone(),
-            engine: engine_of(&r.tool, &r.params),
+            tool: tool.to_string(),
+            engine: engine_of(tool, &r.params),
             status: status_of(&r.status),
             error: r.error.clone(),
             outputs: outputs(lab, data, r).await?,
@@ -294,7 +306,7 @@ mod tests {
             c.execute(ins, rusqlite::params![1, g, "freisteller", r#"{"image":1,"engine":"flux3-klein"}"#, "done", None::<String>, p(1), None::<String>, "gadgets", g])?;
             c.execute(ins, rusqlite::params![2, g, "flip", r#"{"from_run":1,"group":"g1"}"#, "done", None::<String>, p(2), Some("2026-12-01T00:00:00"), "gadgets", g])?;
             c.execute(ins, rusqlite::params![3, 0, "factorize", "{}", "error", Some("Blender failed"), None::<String>, None::<String>, "upload", 0])?;
-            c.execute(ins, rusqlite::params![4, g, "umfaerben", "{}", "pending", None::<String>, None::<String>, None::<String>, "gadgets", g])?;
+            c.execute(ins, rusqlite::params![4, g, "color", "{}", "pending", None::<String>, None::<String>, None::<String>, "gadgets", g])?;
             Ok(())
         })
         .unwrap();
@@ -336,6 +348,7 @@ mod tests {
         assert_eq!((r3.status, r3.error.as_deref(), r3.engine.as_str()), (RunStatus::Error, Some("Blender failed"), "factorize-blender"));
         assert_eq!(r3.outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["frame_0.png", "sheet.png"], "job.json stays behind");
         assert_eq!(req.runs[3].status, RunStatus::Cancelled, "a queued row of the old worker cannot finish");
+        assert_eq!(req.runs[3].tool, "umfaerben", "a legacy mode name imports as its tool id");
         assert_eq!(fake.files.lock().unwrap().len(), 4, "every output file went to labd once");
 
         assert!(!has_table(&t.db).unwrap(), "lab_runs is dropped after the full ack");

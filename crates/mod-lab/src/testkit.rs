@@ -28,7 +28,7 @@ fn stamp(db: &Db, data: &std::path::Path, actor: &str, out: &RunOut) -> anyhow::
     })
 }
 
-pub static ACTIONS: [SubjectAction; 1] = [SubjectAction { id: "stamp", entity: "gadgets", label_key: "lab.tool.freisteller", run: stamp }];
+pub static ACTIONS: [SubjectAction; 1] = [SubjectAction { id: "stamp", entity: "gadgets", label_key: "lab.tool.freisteller", tools: &["freisteller"], run: stamp }];
 pub const INST: LabInstance = LabInstance { app: APP, env_prefix: "MODLAB_TEST", permission: None, subject_actions: &ACTIONS };
 
 struct Rows;

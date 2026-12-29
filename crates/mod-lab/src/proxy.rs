@@ -93,7 +93,7 @@ fn upload_routes() -> Router<Arc<Host>> {
 
 /// This app, its subject actions and the entities a subject can be picked from.
 async fn meta(Extension(inst): Inst) -> Json<Value> {
-    let actions: Vec<Value> = inst.subject_actions.iter().map(|a| json!({"id": a.id, "entity": a.entity, "label_key": a.label_key})).collect();
+    let actions: Vec<Value> = inst.subject_actions.iter().map(|a| json!({"id": a.id, "entity": a.entity, "label_key": a.label_key, "tools": a.tools})).collect();
     Json(json!({"app": inst.app, "actions": actions, "entities": subjects::pickable()}))
 }
 
@@ -284,9 +284,7 @@ async fn action(State(h): S, Extension(u): Extension<User>, Extension(inst): Ins
     let inst2 = inst.clone();
     let v = blocking(move || {
         let out = runs::outs(app, fetched)?.pop().expect("one run");
-        let entity = out.run.subject.as_ref().map(|s| s.entity.clone()).unwrap_or_default();
-        let a = inst2.action(&action, &entity).ok_or_else(|| anyhow::anyhow!("no action '{action}' on {entity} runs"))?;
-        (a.run)(&db, &data, &actor, &out)
+        inst2.run_action(&db, &data, &actor, &action, &out)
     })
     .await?;
     emit(&h, &v, &u.name);
@@ -411,15 +409,16 @@ mod tests {
     }
 
     /// A fake labd answering `/runs` (one own run, one of another app), `/runs/{id}` and `/runs/{id}/out`.
-    async fn fake_labd(run: lab_engine::wire::Run, out: Vec<u8>) -> (String, impl Future<Output = ()>) {
+    async fn fake_labd(runs: Vec<lab_engine::wire::Run>, out: Vec<u8>) -> (String, impl Future<Output = ()>) {
         use axum::extract::Path as P;
-        let mut other = run.clone();
+        let mut other = runs[0].clone();
         other.id = 99;
         other.app = "app-b".into();
-        let list = lab_engine::wire::RunList { runs: vec![run.clone(), other] };
+        let list = lab_engine::wire::RunList { runs: runs.iter().cloned().chain([other]).collect() };
+        let by_id = list.clone();
         let app = Router::new()
             .route("/runs", get(move || { let l = list.clone(); async move { Json(l) } }))
-            .route("/runs/{id}", get(move |P(id): P<i64>| { let r = run.clone(); async move { assert_eq!(id, r.id); Json(r) } }))
+            .route("/runs/{id}", get(move |P(id): P<i64>| { let r = by_id.runs.iter().find(|r| r.id == id).cloned().expect("known run"); async move { Json(r) } }))
             .route("/runs/{id}/out", get(move || { let b = out.clone(); async move { ([(CONTENT_TYPE, "image/png")], b) } }));
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
@@ -433,7 +432,9 @@ mod tests {
         let t = Fixture::new("proxy-fake");
         let g = t.gadget("Lamp", &[b"one"]);
         let src = testkit::sha(&testkit::png(b"one"));
-        let (url, server) = fake_labd(testkit::done_run(7, "gadgets", g, &src), testkit::png(b"result")).await;
+        let mut edit = testkit::done_run(8, "gadgets", g, &src);
+        edit.tool = "bearbeiten".into();
+        let (url, server) = fake_labd(vec![testkit::done_run(7, "gadgets", g, &src), edit], testkit::png(b"result")).await;
         // SAFETY: only this test reads MODLAB_FAKE_LAB_URL.
         unsafe { std::env::set_var("MODLAB_FAKE_LAB_URL", &url) };
         let h = host(&t);
@@ -444,7 +445,7 @@ mod tests {
         let (st, v) = send(&r, Request::get("/runs?all_apps=true").body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         let ro: Vec<(i64, bool)> = v["runs"].as_array().unwrap().iter().map(|x| (x["id"].as_i64().unwrap(), x["readonly"].as_bool().unwrap_or(false))).collect();
-        assert_eq!(ro, [(7, false), (99, true)]);
+        assert_eq!(ro, [(7, false), (8, false), (99, true)]);
 
         let post = |path: &str, body: Value| Request::post(path).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
         let (st, v) = send(&r, post("/apply", json!({"run_ids": [7], "as": "append"}))).await;
@@ -459,6 +460,12 @@ mod tests {
         assert_eq!(t.strip("gadgets", g).len(), 3, "the subject action ran on the result");
         let (st, _) = send(&r, post("/runs/7/action/nope", json!({}))).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
+        // `stamp` is offered on freisteller results only: a bearbeiten result is refused with a code
+        let (st, v) = send(&r, post("/runs/8/action/stamp", json!({}))).await;
+        assert_eq!((st, v["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("tool_input_mismatch")));
+        assert_eq!(t.strip("gadgets", g).len(), 3, "nothing was written");
+        let (_, v) = send(&r, Request::get("/meta").body(Body::empty()).unwrap()).await;
+        assert_eq!(v["actions"][0]["tools"], json!(["freisteller"]));
         };
         tokio::select! { _ = server => unreachable!(), _ = body => {} }
         unsafe { std::env::remove_var("MODLAB_FAKE_LAB_URL") };

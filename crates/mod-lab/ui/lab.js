@@ -761,7 +761,7 @@
     if (r.status === 'done') {
       if (own(r) && r.subject && !r.deleted_at) {
         const ap = h('button', { class: 'btn sm', type: 'button' }, T('append')); ap.onclick = () => applyRuns([r.id], 'append'); acts.push(ap);
-        L.meta.actions.filter(a => a.entity === r.subject.entity).forEach(a => {
+        L.meta.actions.filter(a => a.entity === r.subject.entity && (!(a.tools || []).length || a.tools.includes(r.tool))).forEach(a => {
           const b = h('button', { class: 'btn sm', type: 'button' }, t(a.label_key)); b.onclick = () => runAction(r, a); acts.push(b);
         });
         acts.push(replaceBtn(r));
