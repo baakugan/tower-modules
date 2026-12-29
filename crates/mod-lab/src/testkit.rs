@@ -1,5 +1,6 @@
-//! Test fixtures: an app-neutral registry (this module + two generic entities: `gadgets` with an image strip,
-//! `notes` with documents only), a temp DB + file store removed on drop, and wire-run builders.
+//! Test fixtures: an app-neutral registry (this module + a gated module with two generic entities: `gadgets`
+//! with an image strip, `notes` with documents only), a temp DB + file store removed on drop with a user who
+//! may see everything and one who may not see the fixture module, and wire-run builders.
 
 use lab_engine::wire::{Run, RunStatus, Subject};
 use serde_json::{Value, json};
@@ -11,12 +12,22 @@ use tower_core::schema::{Entity, Kind, col};
 use tower_core::{Db, Migration, now, write};
 use tower_files::Store;
 
-use crate::{LabInstance, LabModule, RunOut, SubjectAction};
+use crate::{Caller, CodedError, LabInstance, LabModule, RunOut, SubjectAction};
 
 pub const APP: &str = "app-a";
+/// Role `*`: sees every entity.
+pub const TESTER: Caller<'static> = Caller { actor: "tester", user: Some("tester") };
+/// No role: the fixture module (permission `fixture`) is hidden from this user.
+pub const GUEST: &str = "guest";
 
-/// A subject action on gadgets: appends the result to the row as its own undo batch.
-fn stamp(db: &Db, data: &std::path::Path, actor: &str, out: &RunOut) -> anyhow::Result<Value> {
+/// The lab code an error carries.
+pub fn code(e: &anyhow::Error) -> Option<String> {
+    e.downcast_ref::<CodedError>().map(|c| c.0.code.clone())
+}
+
+/// A subject action on gadgets: appends the result to the row as its own undo batch and answers its
+/// `args.name` back.
+fn stamp(db: &Db, data: &std::path::Path, actor: &str, out: &RunOut, args: &Value) -> anyhow::Result<Value> {
     let s = out.run.subject.clone().expect("subject");
     db.write(|c| {
         let tx = c.transaction()?;
@@ -24,7 +35,7 @@ fn stamp(db: &Db, data: &std::path::Path, actor: &str, out: &RunOut) -> anyhow::
         let st = Store::new(data).put(&tx, &out.bytes, Some("stamp.jpg"), None)?;
         write::add_row_image(&tx, b, actor, &s.entity, s.row, st.id, None)?;
         tx.commit()?;
-        Ok(json!({"entity": s.entity, "id": s.row, "batch": b}))
+        Ok(json!({"entity": s.entity, "id": s.row, "batch": b, "name": args["name"]}))
     })
 }
 
@@ -63,6 +74,9 @@ impl Module for Rows {
     }
     fn migrations(&self) -> &'static [Migration] {
         MIG
+    }
+    fn permission(&self) -> Option<&'static str> {
+        Some("fixture")
     }
 }
 
@@ -134,6 +148,7 @@ impl Fixture {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(Db::open(&dir.join("t.db")).unwrap());
+        db.write(|c| Ok(c.execute("INSERT INTO users (name, pw_hash, created_at, role) VALUES ('tester', '', '', '*'), (?1, '', '', '')", [GUEST])?)).unwrap();
         Fixture { db, dir }
     }
 

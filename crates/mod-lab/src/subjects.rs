@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tower_core::schema::{DynEntity, registry};
 use tower_core::Db;
 
-use crate::CodedError;
+use crate::{Caller, CodedError};
 
 /// One picture of a subject.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,10 +79,12 @@ pub fn images(c: &Connection, e: &DynEntity, row: i64) -> Result<(bool, Vec<Subj
     Ok((false, v.into_iter().enumerate().map(|(i, (sha, ext))| SubjectImage { pos: i as i64, sha, ext }).collect()))
 }
 
-/// `entity #row` with label and pictures; `subject_gone` when the entity is unknown or the row is not live.
-pub fn resolve(db: &Db, ekey: &str, row: i64) -> Result<Resolved> {
+/// `entity #row` with label and pictures; `subject_gone` when the entity is unknown, hidden from the caller
+/// or the row is not live.
+pub fn resolve(db: &Db, who: Caller, ekey: &str, row: i64) -> Result<Resolved> {
     let e = entity(ekey)?;
     db.read(|c| {
+        who.gate(c, &e.key)?;
         let label = label(c, &e, row)?.ok_or_else(|| CodedError::bare("subject_gone"))?;
         let (strip, images) = images(c, &e, row)?;
         Ok(Resolved { entity: e.key.clone(), row, label, strip, images })
@@ -111,20 +113,26 @@ pub fn subject_arg(app: &str, v: &Value) -> Result<(String, i64)> {
     Ok((e.to_string(), row))
 }
 
-/// The entities a subject can be picked from: every entity with an image strip, in registry order.
-pub fn pickable() -> Vec<Value> {
-    registry()
-        .entities
-        .iter()
-        .filter(|e| e.has_images && e.image_table.is_some())
-        .map(|e| json!({"key": e.key, "label": e.label, "singular": e.singular, "icon": e.icon}))
-        .collect()
+/// The entities a subject can be picked from: every entity with an image strip the caller may see, in
+/// registry order.
+pub fn pickable(db: &Db, who: Caller) -> Result<Vec<Value>> {
+    db.read(|c| {
+        Ok(registry()
+            .entities
+            .iter()
+            .filter(|e| e.has_images && e.image_table.is_some() && who.sees(c, &e.key))
+            .map(|e| json!({"key": e.key, "label": e.label, "singular": e.singular, "icon": e.icon}))
+            .collect())
+    })
 }
 
 /// Rows of `ekey` whose title matches `q` (the kernel's relation picker), `{id, t, cover}`.
-pub fn pick(db: &Db, ekey: &str, q: &str, limit: usize) -> Result<Vec<Value>> {
+pub fn pick(db: &Db, who: Caller, ekey: &str, q: &str, limit: usize) -> Result<Vec<Value>> {
     let e = entity(ekey)?;
-    db.read(|c| tower_core::query::candidates(c, &e, q, limit))
+    db.read(|c| {
+        who.gate(c, &e.key)?;
+        tower_core::query::candidates(c, &e, q, limit)
+    })
 }
 
 #[cfg(test)]
@@ -150,22 +158,37 @@ mod tests {
         let g = t.gadget("Lamp", &[b"g-one", b"g-two"]);
         let n = t.note("Memo", &[b"n-pic"], &[b"n-pdf"]);
 
-        let r = resolve(&t.db, "gadgets", g).unwrap();
+        let r = resolve(&t.db, testkit::TESTER, "gadgets", g).unwrap();
         assert_eq!(r.label, "Lamp");
         assert!(r.strip);
         assert_eq!(r.images.iter().map(|i| i.pos).collect::<Vec<_>>(), [0, 1]);
         assert_eq!(r.images[0].sha, testkit::sha(&testkit::png(b"g-one")));
 
-        let r = resolve(&t.db, "notes", n).unwrap();
+        let r = resolve(&t.db, testkit::TESTER, "notes", n).unwrap();
         assert_eq!(r.label, "Memo");
         assert!(!r.strip);
         assert_eq!(r.images.len(), 1, "only the image document is a picture");
         assert_eq!(r.images[0].sha, testkit::sha(&testkit::png(b"n-pic")));
 
         t.trash("gadgets", g);
-        let e = resolve(&t.db, "gadgets", g).unwrap_err();
-        assert_eq!(e.downcast_ref::<CodedError>().map(|c| c.0.code.as_str()), Some("subject_gone"));
-        assert!(resolve(&t.db, "nope", 1).is_err());
-        assert_eq!(pickable().iter().map(|e| e["key"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["gadgets"]);
+        let e = resolve(&t.db, testkit::TESTER, "gadgets", g).unwrap_err();
+        assert_eq!(testkit::code(&e).as_deref(), Some("subject_gone"));
+        assert!(resolve(&t.db, testkit::TESTER, "nope", 1).is_err());
+        assert_eq!(pickable(&t.db, testkit::TESTER).unwrap().iter().map(|e| e["key"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["gadgets"]);
+    }
+
+    /// ADR 0052 §5: a user without the fixture module's permission sees its entities as missing — no
+    /// picker entry, no rows to pick, `subject_gone` on resolve; an MCP session is not gated.
+    #[test]
+    fn a_hidden_entity_answers_like_a_missing_one() {
+        let t = testkit::Fixture::new("subjects-gate");
+        let g = t.gadget("Lamp", &[b"one"]);
+        let guest = Caller::user(testkit::GUEST);
+        assert!(pickable(&t.db, guest).unwrap().is_empty());
+        assert_eq!(testkit::code(&resolve(&t.db, guest, "gadgets", g).unwrap_err()).as_deref(), Some("subject_gone"));
+        assert_eq!(testkit::code(&pick(&t.db, guest, "gadgets", "", 20).unwrap_err()).as_deref(), Some("subject_gone"));
+        let mcp = Caller::mcp("mcp:default");
+        assert_eq!(resolve(&t.db, mcp, "gadgets", g).unwrap().label, "Lamp");
+        assert_eq!(pick(&t.db, mcp, "gadgets", "", 20).unwrap().len(), 1);
     }
 }

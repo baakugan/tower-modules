@@ -19,7 +19,7 @@ use tower_files::Store;
 
 use crate::apply::{self, As};
 use crate::runs::{self, Sources};
-use crate::{CodedError, LabInstance, lab_err, legacy, subjects};
+use crate::{Caller, CodedError, LabInstance, lab_err, legacy, subjects};
 
 type S = State<Arc<Host>>;
 type Inst = Extension<Arc<LabInstance>>;
@@ -91,10 +91,10 @@ fn upload_routes() -> Router<Arc<Host>> {
 
 // ── static facts + subjects ─────────────────────────────────────────────────────────────────────
 
-/// This app, its subject actions and the entities a subject can be picked from.
-async fn meta(Extension(inst): Inst) -> Json<Value> {
+/// This app, its subject actions and the entities the user can pick a subject from.
+async fn meta(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst) -> R<Json<Value>> {
     let actions: Vec<Value> = inst.subject_actions.iter().map(|a| json!({"id": a.id, "entity": a.entity, "label_key": a.label_key, "tools": a.tools})).collect();
-    Json(json!({"app": inst.app, "actions": actions, "entities": subjects::pickable()}))
+    Ok(Json(json!({"app": inst.app, "actions": actions, "entities": subjects::pickable(&h.db, Caller::user(&u.name))?})))
 }
 
 #[derive(Deserialize)]
@@ -103,12 +103,12 @@ struct PickQ {
     q: String,
 }
 
-async fn pick(State(h): S, AxPath(entity): AxPath<String>, Query(q): Query<PickQ>) -> R<Json<Value>> {
-    Ok(Json(json!({"rows": subjects::pick(&h.db, &entity, &q.q, 20)?})))
+async fn pick(State(h): S, Extension(u): Extension<User>, AxPath(entity): AxPath<String>, Query(q): Query<PickQ>) -> R<Json<Value>> {
+    Ok(Json(json!({"rows": subjects::pick(&h.db, Caller::user(&u.name), &entity, &q.q, 20)?})))
 }
 
-async fn subject(State(h): S, AxPath((entity, row)): AxPath<(String, i64)>) -> R<Json<subjects::Resolved>> {
-    Ok(Json(subjects::resolve(&h.db, &entity, row)?))
+async fn subject(State(h): S, Extension(u): Extension<User>, AxPath((entity, row)): AxPath<(String, i64)>) -> R<Json<subjects::Resolved>> {
+    Ok(Json(subjects::resolve(&h.db, Caller::user(&u.name), &entity, row)?))
 }
 
 // ── engine facts ────────────────────────────────────────────────────────────────────────────────
@@ -138,9 +138,16 @@ struct ListQ {
     all_apps: bool,
 }
 
-async fn list(Extension(inst): Inst, Query(q): Query<ListQ>) -> R<Json<lab_engine::wire::RunList>> {
+/// The history; this app's runs on rows the user may not see are left out.
+async fn list(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, Query(q): Query<ListQ>) -> R<Json<lab_engine::wire::RunList>> {
     let rq = RunQuery { app: None, entity: q.entity, row: q.row, status: q.status, group: q.group, since: q.since, limit: Some(q.limit.unwrap_or(60).clamp(1, 500)), deleted: q.deleted };
-    Ok(Json(runs::list(&inst.client(), inst.app, rq, q.all_apps).await?))
+    let mut l = runs::list(&inst.client(), inst.app, rq, q.all_apps).await?;
+    let who = Caller::user(&u.name);
+    h.db.read(|c| {
+        l.runs.retain(|r| r.readonly || r.subject.as_ref().is_none_or(|s| who.sees(c, &s.entity)));
+        Ok(())
+    })?;
+    Ok(Json(l))
 }
 
 async fn one(Extension(inst): Inst, AxPath(id): AxPath<i64>) -> R<Json<lab_engine::wire::Run>> {
@@ -184,7 +191,7 @@ struct RunIn {
 
 async fn create(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, Json(b): Json<RunIn>) -> R<Json<Created>> {
     let req = runs::RunReq { src: b.src.into_sources(), tool: b.tool, engine: b.engine, params: b.params };
-    Ok(Json(runs::create(&h.db, &h.data, &inst, &u.name, req).await?))
+    Ok(Json(runs::create(&h.db, &h.data, &inst, Caller::user(&u.name), req).await?))
 }
 
 #[derive(Deserialize)]
@@ -195,7 +202,7 @@ struct TransformIn {
 }
 
 async fn transform(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, Json(b): Json<TransformIn>) -> R<Json<Created>> {
-    Ok(Json(runs::transform(&h.db, &h.data, &inst, &u.name, b.src.into_sources(), b.op).await?))
+    Ok(Json(runs::transform(&h.db, &h.data, &inst, Caller::user(&u.name), b.src.into_sources(), b.op).await?))
 }
 
 async fn cancel(Extension(inst): Inst, AxPath(id): AxPath<i64>) -> R<Json<Value>> {
@@ -271,20 +278,22 @@ struct ApplyIn {
 async fn apply_runs(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, Json(b): Json<ApplyIn>) -> R<Json<Value>> {
     let as_ = As::parse(&b.as_)?;
     let fetched = runs::fetch(&inst, &b.run_ids).await?;
-    let (db, data, app, actor) = (h.db.clone(), h.data.clone(), inst.app, u.name.clone());
-    let v = blocking(move || apply::apply(&db, &data, &runs::outs(app, fetched)?, as_, &actor)).await?;
+    let (db, data, app, user) = (h.db.clone(), h.data.clone(), inst.app, u.name.clone());
+    let v = blocking(move || apply::apply(&db, &data, &runs::outs(app, fetched)?, as_, Caller::user(&user))).await?;
     emit(&h, &v, &u.name);
     Ok(Json(v))
 }
 
-/// `POST /runs/{id}/action/{action}`: an app-registered subject action on a finished run.
-async fn action(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, AxPath((id, action)): AxPath<(i64, String)>) -> R<Json<Value>> {
+/// `POST /runs/{id}/action/{action}`: an app-registered subject action on a finished run; the JSON body
+/// (none = `{}`) is the action's arguments.
+async fn action(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, AxPath((id, action)): AxPath<(i64, String)>, body: axum::body::Bytes) -> R<Json<Value>> {
+    let args: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(&body).map_err(|e| anyhow::anyhow!("action args: {e}"))? };
     let fetched = runs::fetch(&inst, &[id]).await?;
-    let (db, data, app, actor) = (h.db.clone(), h.data.clone(), inst.app, u.name.clone());
+    let (db, data, app, user) = (h.db.clone(), h.data.clone(), inst.app, u.name.clone());
     let inst2 = inst.clone();
     let v = blocking(move || {
         let out = runs::outs(app, fetched)?.pop().expect("one run");
-        inst2.run_action(&db, &data, &actor, &action, &out)
+        inst2.run_action(&db, &data, Caller::user(&user), &action, &out, &args)
     })
     .await?;
     emit(&h, &v, &u.name);
@@ -373,14 +382,14 @@ mod tests {
     }
 
     fn router(t: &Fixture) -> Router {
-        router_for(host(t), testkit::INST)
+        router_for(host(t), testkit::INST, "tester")
     }
 
-    fn router_for(h: Arc<Host>, inst: LabInstance) -> Router {
+    fn router_for(h: Arc<Host>, inst: LabInstance, user: &str) -> Router {
         Router::new()
             .merge(routes(h, Arc::new(inst)))
             .layer(DefaultBodyLimit::max(40 * MB))
-            .layer(Extension(User { name: "tester".into(), csrf: String::new() }))
+            .layer(Extension(User { name: user.into(), csrf: String::new() }))
     }
 
     async fn send(r: &Router, req: Request<Body>) -> (StatusCode, Value) {
@@ -439,7 +448,9 @@ mod tests {
         unsafe { std::env::set_var("MODLAB_FAKE_LAB_URL", &url) };
         let h = host(&t);
         let mut events = h.events.subscribe();
-        let r = router_for(h, LabInstance { env_prefix: "MODLAB_FAKE", ..testkit::INST });
+        let fake = LabInstance { env_prefix: "MODLAB_FAKE", ..testkit::INST };
+        let guest = router_for(h.clone(), fake, testkit::GUEST);
+        let r = router_for(h, fake, "tester");
         let body = async {
 
         let (st, v) = send(&r, Request::get("/runs?all_apps=true").body(Body::empty()).unwrap()).await;
@@ -455,9 +466,10 @@ mod tests {
         let ev: Value = serde_json::from_str(&events.try_recv().expect("a live refresh event")).unwrap();
         assert_eq!((ev["entity"].as_str(), ev["batch"].as_i64()), (Some("gadgets"), v["batch"].as_i64()));
 
-        let (st, v) = send(&r, post("/runs/7/action/stamp", json!({}))).await;
+        let (st, v) = send(&r, post("/runs/7/action/stamp", json!({"name": "Lamp 2"}))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert_eq!(t.strip("gadgets", g).len(), 3, "the subject action ran on the result");
+        assert_eq!(v["name"], "Lamp 2", "the body reached the action as its args");
         let (st, _) = send(&r, post("/runs/7/action/nope", json!({}))).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
         // `stamp` is offered on freisteller results only: a bearbeiten result is refused with a code
@@ -466,6 +478,17 @@ mod tests {
         assert_eq!(t.strip("gadgets", g).len(), 3, "nothing was written");
         let (_, v) = send(&r, Request::get("/meta").body(Body::empty()).unwrap()).await;
         assert_eq!(v["actions"][0]["tools"], json!(["freisteller"]));
+
+        // ADR 0052 §5: a user who may not see gadgets gets no history, picker entry, apply or action on them
+        let (_, v) = send(&guest, Request::get("/runs?all_apps=true").body(Body::empty()).unwrap()).await;
+        assert_eq!(v["runs"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect::<Vec<_>>(), [99]);
+        let (_, v) = send(&guest, Request::get("/meta").body(Body::empty()).unwrap()).await;
+        assert_eq!(v["entities"], json!([]));
+        let (st, v) = send(&guest, post("/apply", json!({"run_ids": [7], "as": "append"}))).await;
+        assert_eq!((st, v["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("subject_gone")));
+        let (st, v) = send(&guest, post("/runs/7/action/stamp", json!({}))).await;
+        assert_eq!((st, v["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("subject_gone")));
+        assert_eq!(t.strip("gadgets", g).len(), 3, "nothing was written");
         };
         tokio::select! { _ = server => unreachable!(), _ = body => {} }
         unsafe { std::env::remove_var("MODLAB_FAKE_LAB_URL") };

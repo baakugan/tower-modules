@@ -76,7 +76,7 @@
     active: new Set(),   // own run ids last seen pending/running
     unseen: 0, unseenBad: false,
     selected: null, peek: null, excluded: new Set(), box: null, boxKey: null,
-    status: null, posting: false, busy: false, timer: 0, saveT: 0,
+    status: null, posting: false, busy: false, timer: 0, saveT: 0, saveFailed: false,
   };
   const keyOf = it => it ? (it.k === 'row' ? 'r:' + it.entity + ':' + it.row : 'u:' + it.sha) : null;
   const cur = () => L.ws.tray.find(it => keyOf(it) === L.ws.cur) || null;
@@ -86,9 +86,15 @@
   const own = r => !r.readonly;
 
   // ── workspace in the kernel prefs (no undo step) ─────────────────────────────────────────────
+  /** Debounced pref write. A failure (e.g. the pref size cap) shows once until a write succeeds again;
+   *  offline needs no toast — the kernel shows that state itself. */
   function saveWs() {
     clearTimeout(L.saveT);
-    L.saveT = setTimeout(() => { api('/api/prefs/lab_workspace?quiet=true', { method: 'PUT', body: L.ws }).catch(() => {}); }, 800);
+    L.saveT = setTimeout(() => {
+      api('/api/prefs/lab_workspace?quiet=true', { method: 'PUT', body: L.ws })
+        .then(() => { L.saveFailed = false; })
+        .catch(e => { if (e.offline || L.saveFailed) return; L.saveFailed = true; toast(T('ws_save_failed', { why: e.message }), 'err'); });
+    }, 800);
   }
   /** The stored workspace. Read from a fresh /api/meta, not from M: the kernel boots M stale-first from the
    *  offline cache and swaps the fresh copy in later, so M can predate the last workspace write. */
@@ -153,6 +159,7 @@
   function removeItem(key) {
     L.ws.tray = L.ws.tray.filter(it => keyOf(it) !== key);
     delete L.subj[key];
+    delete L.ws.flags[key];
     if (L.ws.cur === key) selectItem(L.ws.tray.length ? keyOf(L.ws.tray[0]) : null, 0);
     else { saveWs(); paintTray(); }
   }

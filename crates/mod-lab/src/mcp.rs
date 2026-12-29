@@ -8,7 +8,7 @@ use tower_core::module::{McpTool, ToolCtx};
 
 use crate::apply::{self, As};
 use crate::runs::{self, Sources};
-use crate::{block, instance, lab_err, subjects};
+use crate::{Caller, block, instance, lab_err, subjects};
 
 /// The run parameters an agent may pass at the top level (they all land in `params`).
 const PARAM_KEYS: &[&str] = &["prompt", "target", "value", "extra", "hex", "steps", "seed", "bbox", "no_wheels", "mirror_clean", "directions", "target_px", "post"];
@@ -40,7 +40,7 @@ fn generate(c: &ToolCtx, a: &Value) -> Result<Value> {
         }
     }
     let req = runs::RunReq { src, tool, engine: a["engine"].as_str().map(String::from), params };
-    let created = block(runs::create(c.db, c.data, inst, c.actor, req))?;
+    let created = block(runs::create(c.db, c.data, inst, Caller::mcp(c.actor), req))?;
     Ok(json!({"run_ids": created.run_ids, "group": created.group, "position": created.position,
               "note": "asynchronous: lab_run {run_id} shows the status; a run takes 1-3 min"}))
 }
@@ -142,7 +142,7 @@ pub fn tools() -> Vec<McpTool> {
                 let inst = instance()?;
                 let as_ = As::parse(a["as"].as_str().ok_or_else(|| anyhow!("as (replace | append) required"))?)?;
                 let fetched = block(runs::fetch(inst, &ids_arg(a)?))?;
-                apply::apply(c.db, c.data, &runs::outs(inst.app, fetched)?, as_, c.actor)
+                apply::apply(c.db, c.data, &runs::outs(inst.app, fetched)?, as_, Caller::mcp(c.actor))
             },
         },
         McpTool {
@@ -150,9 +150,10 @@ pub fn tools() -> Vec<McpTool> {
             writer: true,
             def: || {
                 json!({"name": "lab_action",
-                    "description": "Run an action this app registers on finished Image Lab results of one entity (e.g. a new row made from the result). Returns what the action made, incl. {entity, id, batch}. Which actions exist: GET /api/m/lab/meta, or the error names them.",
+                    "description": "Run an action this app registers on finished Image Lab results of one entity and tool (e.g. a new row made from the result). Returns what the action made, incl. {entity, id, batch}. Which actions exist (and their tools): GET /api/m/lab/meta, or the error names them.",
                     "inputSchema": {"type": "object",
-                        "properties": {"run_id": {"type": "integer"}, "action": {"type": "string"}},
+                        "properties": {"run_id": {"type": "integer"}, "action": {"type": "string"},
+                            "args": {"type": "object", "description": "the action's own arguments (optional)"}},
                         "required": ["run_id", "action"]}})
             },
             call: |c: &ToolCtx, a: &Value| {
@@ -160,7 +161,8 @@ pub fn tools() -> Vec<McpTool> {
                 let id = a["run_id"].as_i64().ok_or_else(|| anyhow!("run_id (integer) required"))?;
                 let name = a["action"].as_str().ok_or_else(|| anyhow!("action required"))?;
                 let out = runs::outs(inst.app, block(runs::fetch(inst, &[id]))?)?.pop().expect("one run");
-                inst.run_action(c.db, c.data, c.actor, name, &out)
+                let args = a.get("args").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!({}));
+                inst.run_action(c.db, c.data, Caller::mcp(c.actor), name, &out, &args)
             },
         },
     ]

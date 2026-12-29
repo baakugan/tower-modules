@@ -13,7 +13,7 @@ use std::path::Path;
 use tower_core::Db;
 use tower_files::Store;
 
-use crate::{CodedError, LabInstance, RunOut, apply, lab_err, subjects};
+use crate::{Caller, CodedError, LabInstance, RunOut, apply, lab_err, subjects};
 
 /// Where a run's pictures come from.
 #[derive(Debug, Clone, Default)]
@@ -29,10 +29,14 @@ pub struct Sources {
 }
 
 /// The wire subject + source pictures of `src`. `from_subject` = the subject of `src.from_run` (see [`own_run`]).
-pub fn sources(db: &Db, src: &Sources, from_subject: Option<Subject>) -> Result<(Option<Subject>, Vec<SourceImage>)> {
+/// A subject the caller may not see answers `subject_gone`.
+pub fn sources(db: &Db, who: Caller, src: &Sources, from_subject: Option<Subject>) -> Result<(Option<Subject>, Vec<SourceImage>)> {
     if src.from_run.is_some() {
         if src.images.len() > 1 || src.upload.is_some() {
             return Err(CodedError::bare("multi_not_allowed"));
+        }
+        if let Some(s) = &from_subject {
+            db.read(|c| who.gate(c, &s.entity))?;
         }
         return Ok((from_subject, Vec::new()));
     }
@@ -43,7 +47,7 @@ pub fn sources(db: &Db, src: &Sources, from_subject: Option<Subject>) -> Result<
         return Ok((None, vec![SourceImage { pos: 0, sha: sha.clone(), ext }]));
     }
     let (ekey, row) = src.subject.as_ref().ok_or_else(|| CodedError::bare("upload_required"))?;
-    let r = subjects::resolve(db, ekey, *row)?;
+    let r = subjects::resolve(db, who, ekey, *row)?;
     if r.images.is_empty() {
         return Err(CodedError::bare("images_empty"));
     }
@@ -93,28 +97,28 @@ pub struct RunReq {
 }
 
 /// Queue a run at labd: resolve the sources, hand labd the pictures it lacks, create.
-pub async fn create(db: &Db, data: &Path, inst: &LabInstance, actor: &str, req: RunReq) -> Result<Created> {
+pub async fn create(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, req: RunReq) -> Result<Created> {
     let lab = inst.client();
     let from_subject = match req.src.from_run {
         Some(id) => own_run(&lab, inst.app, id).await?.subject,
         None => None,
     };
-    let (subject, images) = sources(db, &req.src, from_subject)?;
+    let (subject, images) = sources(db, who, &req.src, from_subject)?;
     ensure_files(&lab, data, &images).await?;
-    let run = NewRun { app: inst.app.to_string(), actor: actor.to_string(), subject, images, tool: req.tool, engine: req.engine, from_run: req.src.from_run, params: req.params };
+    let run = NewRun { app: inst.app.to_string(), actor: who.actor.to_string(), subject, images, tool: req.tool, engine: req.engine, from_run: req.src.from_run, params: req.params };
     lab.create(&run).await.map_err(lab_err)
 }
 
 /// A flip (`flip_h` | `flip_v`) at labd, done at once without the engine; `src.from_run` = mirror that run's output.
-pub async fn transform(db: &Db, data: &Path, inst: &LabInstance, actor: &str, src: Sources, op: String) -> Result<Created> {
+pub async fn transform(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, src: Sources, op: String) -> Result<Created> {
     let lab = inst.client();
     let from_subject = match src.from_run {
         Some(id) => own_run(&lab, inst.app, id).await?.subject,
         None => None,
     };
-    let (subject, images) = sources(db, &src, from_subject)?;
+    let (subject, images) = sources(db, who, &src, from_subject)?;
     ensure_files(&lab, data, &images).await?;
-    let req = TransformReq { app: inst.app.to_string(), actor: actor.to_string(), subject, op, images, run_id: src.from_run };
+    let req = TransformReq { app: inst.app.to_string(), actor: who.actor.to_string(), subject, op, images, run_id: src.from_run };
     lab.transform(&req).await.map_err(lab_err)
 }
 
@@ -165,31 +169,34 @@ mod tests {
         let t = Fixture::new("sources");
         let g = t.gadget("Lamp", &[b"a", b"b"]);
         let s = Sources { subject: Some(("gadgets".into(), g)), images: vec![1, 0], ..Default::default() };
-        let (subj, imgs) = sources(&t.db, &s, None).unwrap();
+        let (subj, imgs) = sources(&t.db, testkit::TESTER, &s, None).unwrap();
         assert_eq!(subj.unwrap().label, "Lamp");
         assert_eq!(imgs.iter().map(|i| i.pos).collect::<Vec<_>>(), [1, 0]);
         assert_eq!(imgs[0].sha, testkit::sha(&testkit::png(b"b")));
         let cover = Sources { subject: Some(("gadgets".into(), g)), ..Default::default() };
-        assert_eq!(sources(&t.db, &cover, None).unwrap().1[0].pos, 0, "no position = the cover");
+        assert_eq!(sources(&t.db, testkit::TESTER, &cover, None).unwrap().1[0].pos, 0, "no position = the cover");
 
         let dup = Sources { subject: Some(("gadgets".into(), g)), images: vec![1, 1], ..Default::default() };
-        assert_eq!(code(sources(&t.db, &dup, None).unwrap_err()), "image_duplicate");
+        assert_eq!(code(sources(&t.db, testkit::TESTER, &dup, None).unwrap_err()), "image_duplicate");
         let far = Sources { subject: Some(("gadgets".into(), g)), images: vec![5], ..Default::default() };
-        assert_eq!(code(sources(&t.db, &far, None).unwrap_err()), "source_changed");
+        assert_eq!(code(sources(&t.db, testkit::TESTER, &far, None).unwrap_err()), "source_changed");
         let bare = t.gadget("Empty", &[]);
-        assert_eq!(code(sources(&t.db, &Sources { subject: Some(("gadgets".into(), bare)), ..Default::default() }, None).unwrap_err()), "images_empty");
-        assert_eq!(code(sources(&t.db, &Sources::default(), None).unwrap_err()), "upload_required");
+        assert_eq!(code(sources(&t.db, testkit::TESTER, &Sources { subject: Some(("gadgets".into(), bare)), ..Default::default() }, None).unwrap_err()), "images_empty");
+        assert_eq!(code(sources(&t.db, testkit::TESTER, &Sources::default(), None).unwrap_err()), "upload_required");
 
         let up = t.upload(b"up");
-        let (subj, imgs) = sources(&t.db, &Sources { upload: Some(up.clone()), ..Default::default() }, None).unwrap();
+        let (subj, imgs) = sources(&t.db, testkit::TESTER, &Sources { upload: Some(up.clone()), ..Default::default() }, None).unwrap();
         assert!(subj.is_none());
         assert_eq!((imgs[0].sha.as_str(), imgs[0].ext.as_str()), (up.as_str(), "png"));
-        assert_eq!(code(sources(&t.db, &Sources { upload: Some("ff".into()), ..Default::default() }, None).unwrap_err()), "file_missing");
+        assert_eq!(code(sources(&t.db, testkit::TESTER, &Sources { upload: Some("ff".into()), ..Default::default() }, None).unwrap_err()), "file_missing");
 
         let from = Subject { entity: "gadgets".into(), row: g, label: "Lamp".into() };
-        let (subj, imgs) = sources(&t.db, &Sources { from_run: Some(4), ..Default::default() }, Some(from.clone())).unwrap();
-        assert_eq!(subj, Some(from));
+        let (subj, imgs) = sources(&t.db, testkit::TESTER, &Sources { from_run: Some(4), ..Default::default() }, Some(from.clone())).unwrap();
+        assert_eq!(subj, Some(from.clone()));
         assert!(imgs.is_empty());
-        assert_eq!(code(sources(&t.db, &Sources { from_run: Some(4), images: vec![0, 1], ..Default::default() }, None).unwrap_err()), "multi_not_allowed");
+        let guest = Caller::user(testkit::GUEST);
+        assert_eq!(code(sources(&t.db, guest, &Sources { from_run: Some(4), ..Default::default() }, Some(from)).unwrap_err()), "subject_gone", "a hidden subject behind a run");
+        assert_eq!(code(sources(&t.db, guest, &cover, None).unwrap_err()), "subject_gone");
+        assert_eq!(code(sources(&t.db, testkit::TESTER, &Sources { from_run: Some(4), images: vec![0, 1], ..Default::default() }, None).unwrap_err()), "multi_not_allowed");
     }
 }

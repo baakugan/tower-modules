@@ -79,6 +79,34 @@ pub struct RunOut {
     pub bytes: Vec<u8>,
 }
 
+/// Who asks: the audit-log actor, and the signed-in user whose entity gate applies (ADR 0052 §5: an entity
+/// of a module the user may not see answers like a missing one, `subject_gone`). An MCP session has no
+/// user — the kernel's MCP tools do not gate entities either.
+#[derive(Debug, Clone, Copy)]
+pub struct Caller<'a> {
+    pub actor: &'a str,
+    pub user: Option<&'a str>,
+}
+
+impl<'a> Caller<'a> {
+    /// A signed-in user of the web UI: actor and gate.
+    pub fn user(name: &'a str) -> Self {
+        Caller { actor: name, user: Some(name) }
+    }
+    /// An MCP session (`mcp:<role>`): ungated.
+    pub fn mcp(actor: &'a str) -> Self {
+        Caller { actor, user: None }
+    }
+    /// May this caller see `entity`?
+    pub fn sees(&self, c: &rusqlite::Connection, entity: &str) -> bool {
+        self.user.is_none_or(|u| tower_core::module::entity_permitted(c, u, entity))
+    }
+    /// `subject_gone` unless this caller may see `entity`.
+    pub fn gate(&self, c: &rusqlite::Connection, entity: &str) -> anyhow::Result<()> {
+        if self.sees(c, entity) { Ok(()) } else { Err(CodedError::bare("subject_gone")) }
+    }
+}
+
 /// An app-registered extra on a finished run whose subject is a row of `entity` (e.g. a new row made from
 /// the result). `run` writes inside its own transaction / undo batch and returns a JSON object; when it
 /// carries `{"entity", "id", "batch"}` the HTTP route emits the live refresh and the page offers the undo
@@ -93,8 +121,8 @@ pub struct SubjectAction {
     pub label_key: &'static str,
     /// The tools whose results it is offered on (e.g. `&["umfaerben"]`); empty = every tool.
     pub tools: &'static [&'static str],
-    /// `(db, data dir, actor, run)` → result object.
-    pub run: fn(&tower_core::Db, &std::path::Path, &str, &RunOut) -> anyhow::Result<Value>,
+    /// `(db, data dir, actor, run, args)` → result object; `args` = the caller's JSON object (`{}` when none).
+    pub run: fn(&tower_core::Db, &std::path::Path, &str, &RunOut, &Value) -> anyhow::Result<Value>,
 }
 
 /// One app's configuration of the module.
@@ -118,11 +146,13 @@ impl LabInstance {
     pub fn client(&self) -> LabClient {
         LabClient::new(&self.lab_url())
     }
-    /// Run the subject action `id` on a finished run: it must be declared for the run's subject entity
-    /// (plain error naming the available ones otherwise) and offered for the run's tool (code
-    /// `tool_input_mismatch` otherwise).
-    pub fn run_action(&self, db: &tower_core::Db, data: &std::path::Path, actor: &str, id: &str, out: &RunOut) -> anyhow::Result<Value> {
+    /// Run the subject action `id` with `args` on a finished run: the caller must see the run's subject
+    /// entity (`subject_gone` otherwise), the action must be declared for it (plain error naming the
+    /// available ones otherwise) and offered for the run's tool (code `tool_input_mismatch` otherwise).
+    pub fn run_action(&self, db: &tower_core::Db, data: &std::path::Path, who: Caller, id: &str, out: &RunOut, args: &Value) -> anyhow::Result<Value> {
         let entity = out.run.subject.as_ref().map(|s| s.entity.as_str()).unwrap_or_default();
+        anyhow::ensure!(args.is_object(), "action args must be a JSON object");
+        db.read(|c| who.gate(c, entity))?;
         let a = self.subject_actions.iter().find(|a| a.id == id && a.entity == entity).ok_or_else(|| {
             let have: Vec<&str> = self.subject_actions.iter().filter(|x| x.entity == entity).map(|x| x.id).collect();
             anyhow::anyhow!("no action '{id}' on {entity} runs (available: {})", if have.is_empty() { "none".to_string() } else { have.join(", ") })
@@ -130,7 +160,7 @@ impl LabInstance {
         if !a.offered_for(&out.run.tool) {
             return Err(CodedError::bare("tool_input_mismatch").context(format!("action '{id}' is offered only on runs of: {}", a.tools.join(", "))));
         }
-        (a.run)(db, data, actor, out)
+        (a.run)(db, data, who.actor, out, args)
     }
 }
 
