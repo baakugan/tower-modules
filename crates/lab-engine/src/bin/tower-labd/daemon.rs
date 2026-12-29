@@ -464,6 +464,10 @@ impl Daemon {
                 Err(QErr::Unreachable(_)) => return self.fail_closed().await,
                 Ok(it) if it.state == tower_queue::State::Running => self.st().granted = true,
                 Ok(it) if it.state == tower_queue::State::Queued => {
+                    if let Some(h) = self.release_due() {
+                        self.yield_claim(run, &h).await;
+                        continue;
+                    }
                     let (p, b) = self.blocker(e, lease).await;
                     last_blocker = b;
                     self.phase(run.id, p);
@@ -863,9 +867,20 @@ impl Daemon {
     /// `/engine/release`: 200 once the engine is stopped, 409 while runs are pending and the hold lasts.
     pub async fn release(&self, wait: Duration, holder: Option<String>) -> Result<(), u64> {
         let hold = Duration::from_secs(self.cfg.daemon.hold_max_s);
+        // the hook of a fresh grant lands before the wait loop has seen it: the queue knows, the daemon may not yet
+        let held = self.st().lease;
+        let admitted = match held {
+            None => false,
+            Some(id) => match self.queue.get(id).await {
+                Ok(it) => matches!(it.state, tower_queue::State::Granted | tower_queue::State::Running),
+                Err(_) => true,
+            },
+        };
         let hold_left = {
             let mut st = self.st();
-            // nothing held: a queued residency lease claims nothing yet
+            if admitted && st.lease == held {
+                st.granted = true;
+            }
             if st.estate == EState::Stopped && !st.granted {
                 return Ok(());
             }

@@ -627,6 +627,30 @@ async fn release_while_admitted_holds_then_yields() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn release_hook_before_the_grant_is_seen_holds() {
+    let mut cfg = config("").tap_hold(20);
+    cfg.daemon.settle_s = 300;
+    let r = rig_with("rel-early", cfg, 20_000, Mode::DoneAfter(1));
+    let gpu = || tower_queue::Needs { lanes: vec!["gpu".into()], ..Default::default() };
+    let chat = r.q.acquire(NewLease { holder: "model".into(), needs: gpu(), ..Default::default() }).await.unwrap();
+    r.start();
+    let id = r.run();
+    until(30, "waiting_gpu", || r.phase(id).is_some_and(|p| p.code == "waiting_gpu")).await;
+    let lease = r.q.of("lab-engine")[0].id;
+    // the chat lease ends, the residency is granted and the gate queues again — the hook lands before the daemon
+    // has polled its lease
+    r.q.release(chat.id).await.unwrap();
+    let waiter = r.q.acquire(NewLease { holder: "model".into(), needs: gpu(), ..Default::default() }).await.unwrap();
+    assert!(r.q.items().iter().any(|i| i.id == lease && i.state == State::Running));
+    let left = r.d.release(Duration::ZERO, Some("model".into())).await.unwrap_err();
+    assert!((1..=20).contains(&left), "409 with the hold left: {left}");
+    let t0 = Instant::now();
+    until(60, "released", || r.q.items().iter().any(|i| i.id == waiter.id && i.state == State::Running)).await;
+    assert!(t0.elapsed() >= Duration::from_secs(19), "the claim was held for hold_max_s");
+    assert_eq!((r.status(id), r.host.starts()), (RunStatus::Pending, 0));
+}
+
+#[tokio::test(start_paused = true)]
 async fn lost_residency_stops_the_engine_and_queues_again() {
     let r = rig("lost", 50_000, Mode::DoneAfter(40));
     r.start();
