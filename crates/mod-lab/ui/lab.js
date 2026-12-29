@@ -90,8 +90,11 @@
     clearTimeout(L.saveT);
     L.saveT = setTimeout(() => { api('/api/prefs/lab_workspace?quiet=true', { method: 'PUT', body: L.ws }).catch(() => {}); }, 800);
   }
-  function restoreWs() {
-    const p = M && M.me && M.me.prefs && M.me.prefs.lab_workspace;
+  /** The stored workspace. Read from a fresh /api/meta, not from M: the kernel boots M stale-first from the
+   *  offline cache and swaps the fresh copy in later, so M can predate the last workspace write. */
+  async function restoreWs() {
+    const m = await api('/api/meta').catch(() => M);
+    const p = m && m.me && m.me.prefs && m.me.prefs.lab_workspace;
     if (!p || typeof p !== 'object') return;
     const pre = L.ws.tray;   // rows a selection action added before the page first opened
     Object.assign(L.ws, p);
@@ -346,6 +349,7 @@
 
   // ── tools (GET /engines) ─────────────────────────────────────────────────────────────────────
   function paintTabs() {
+    if (!toolInfo(L.ws.tool) && L.tools.length) L.ws.tool = L.tools[0].id;
     D.tabBar.textContent = '';
     L.tools.forEach(tl => {
       const b = h('button', { class: 'btn' + (tl.id === L.ws.tool ? ' on' : ''), type: 'button' }, t(tl.label_key));
@@ -1042,10 +1046,9 @@
   }
 
   // ── page lifecycle ───────────────────────────────────────────────────────────────────────────
-  let booted = false;
+  let booted = null;   // the boot, once the page first opened — a second show() awaits the same one
   async function boot() {
-    booted = true;
-    restoreWs();
+    await restoreWs();
     build();
     const [meta, eng] = await Promise.all([lj('/meta').catch(() => null), lj('/engines').catch(e => { say(e.message, 'err'); return null; })]);
     if (meta) L.meta = meta;
@@ -1073,7 +1076,8 @@
     const hash = location.hash;
     if (!/^#lab(&|$)/.test(hash)) pageHash('#lab');
     pageTitle('lab'); $('#title').title = ''; $('#tabs').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
-    if (!booted) { $('#view').replaceChildren(waitBox()); await boot(); }
+    if (!booted) { $('#view').replaceChildren(waitBox()); booted = boot(); }
+    await booted;
     if (!onLabPage()) return;   // the user left while the page booted
     $('#bar').replaceChildren(D.back, D.pill);
     $('#view').replaceChildren(L.root);
