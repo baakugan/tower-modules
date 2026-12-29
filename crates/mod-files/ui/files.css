@@ -96,13 +96,14 @@
 .fv-codebar { display: flex; align-items: center; justify-content: space-between; gap: var(--s8); padding: var(--s4) var(--s10); border-bottom: 1px solid var(--line); background: var(--well); color: var(--muted); font-size: var(--fs-xs); }
 .fv-codelang { font-family: var(--font-mono); text-transform: lowercase; }
 .fv-codewrap pre { margin: 0; border-radius: 0; padding: var(--s10) var(--s12); }
-.fv-callout { margin: 1em 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: var(--s10) var(--s14); }
-.fv-callout-title { font-size: var(--fs-xs); font-weight: 600; letter-spacing: var(--caps-track); text-transform: uppercase; color: var(--muted); margin-bottom: var(--s4); }
-.fv-callout-body > :first-child { margin-top: 0; } .fv-callout-body > :last-child { margin-bottom: 0; }
-.fv-callout[data-callout="warning"] .fv-callout-title, .fv-callout[data-callout="caution"] .fv-callout-title, .fv-callout[data-callout="attention"] .fv-callout-title { color: var(--warn); }
-.fv-callout[data-callout="danger"] .fv-callout-title, .fv-callout[data-callout="error"] .fv-callout-title, .fv-callout[data-callout="bug"] .fv-callout-title, .fv-callout[data-callout="failure"] .fv-callout-title { color: var(--bad); }
-.fv-callout[data-callout="success"] .fv-callout-title, .fv-callout[data-callout="check"] .fv-callout-title, .fv-callout[data-callout="done"] .fv-callout-title, .fv-callout[data-callout="tip"] .fv-callout-title { color: var(--ok); }
-.fv-callout[data-callout="todo"] .fv-callout-title, .fv-callout[data-callout="question"] .fv-callout-title, .fv-callout[data-callout="faq"] .fv-callout-title { color: var(--accent-ink); }
+/* callouts: the kernel renderer's alert markup (`blockquote.markdown-alert-<kind>` + `p.markdown-alert-title`, ADR 0065) */
+.fv-md blockquote.markdown-alert { margin: 1em 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: var(--s10) var(--s14); color: var(--ink); }
+.fv-md .markdown-alert-title { font-size: var(--fs-xs); font-weight: 600; letter-spacing: var(--caps-track); text-transform: uppercase; color: var(--muted); margin: 0 0 var(--s4); }
+.fv-md blockquote.markdown-alert > :last-child { margin-bottom: 0; }
+.fv-md .markdown-alert-warning .markdown-alert-title, .fv-md .markdown-alert-caution .markdown-alert-title, .fv-md .markdown-alert-attention .markdown-alert-title { color: var(--warn); }
+.fv-md .markdown-alert-danger .markdown-alert-title, .fv-md .markdown-alert-error .markdown-alert-title, .fv-md .markdown-alert-bug .markdown-alert-title, .fv-md .markdown-alert-failure .markdown-alert-title { color: var(--bad); }
+.fv-md .markdown-alert-success .markdown-alert-title, .fv-md .markdown-alert-check .markdown-alert-title, .fv-md .markdown-alert-done .markdown-alert-title, .fv-md .markdown-alert-tip .markdown-alert-title { color: var(--ok); }
+.fv-md .markdown-alert-todo .markdown-alert-title, .fv-md .markdown-alert-question .markdown-alert-title, .fv-md .markdown-alert-faq .markdown-alert-title { color: var(--accent-ink); }
 
 /* CSV view: a spreadsheet grid, not a kit table — column rules, row numbers, sticky header, wrapping cells that
    scroll sideways instead of clipping, right-aligned numeric columns. */
@@ -183,6 +184,8 @@
 .fv-ed { display: flex; flex-direction: column; height: 100%; }
 .fv-ed .fv-edit { flex: 1; min-height: 240px; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; padding: var(--s12) var(--s16); background: var(--bg); color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.55; tab-size: 4; }
 .fv-ed .fv-edit:focus { outline: 1px solid var(--line-strong); outline-offset: -1px; }
+.fv-ed .fv-live { flex: 1; min-height: 240px; overflow: auto; }
+.fv-ed .fv-live .note-ed { border: 0; min-height: 100%; }
 .fv-head .st { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .fv-head .st.warn { color: var(--warn); }
 .fv-head .st.err { color: var(--bad); }

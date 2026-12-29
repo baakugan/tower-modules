@@ -1,7 +1,7 @@
 /* TriebWerk Files page (crate mod-files, ADR 0024) — a page in the kernel shell at #files&r=<root>&p=<path>.
    A lazy folder tree (one level per request) on the left, a folder or viewer pane on the right. Markdown, CSV and
    code arrive as server-rendered HTML (/api/m/files/file); this file frames it, adds copy/zoom/reload controls and
-   the plain text editor (ADR 0039). Wiki-links are plain `#files&…` hrefs, so a click changes the hash and the
+   the source editor (ADR 0039; a markdown file opens in the kernel note editor, ADR 0065). Wiki-links are plain `#files&…` hrefs, so a click changes the hash and the
    hashchange listener below opens the target (Back/Forward and reload land on the same file). No inline handlers,
    no <script> (CSP script-src 'self'). */
 (function () {
@@ -854,7 +854,7 @@
   }
 
   // ── editor (ADR 0039: writable roots, existing files, sha256 base) ─────────────────────────────
-  const dirty = () => !!F.edit?.ta && F.edit.ta.value !== F.edit.base;
+  const dirty = () => !!F.edit && F.edit.get() !== F.edit.base;
   const say = (e, text, kind) => { if (e.status.isConnected) { e.status.textContent = text; e.status.className = `st${kind ? ' ' + kind : ''}`; } };
 
   /** Ask before an action throws away unsaved text; true = the action may go ahead (editor dropped). */
@@ -880,42 +880,56 @@
     loadDir(par).then(() => renderTree()).catch(() => {});
   }
 
-  /** A plain full-height monospace <textarea> over the source: no editor library, no transformation of what is
-   *  written back. The save base is the sha256 the server handed out; the bytes on disk must still match it.
-   *  The address keeps pointing at the file (&p=...), so a reload lands on the file, not on unsaved text. */
+  /** The editor over the source, with no transformation of what is written back: a markdown file opens in the
+   *  kernel's live-preview note editor (noteEditor, ADR 0065 — the record note's editor), every other text kind in
+   *  a plain full-height monospace <textarea>. The save base is the sha256 the server handed out; the bytes on disk
+   *  must still match it. The address keeps pointing at the file (&p=...), so a reload lands on the file, not on
+   *  unsaved text. */
   function renderEditor(s) {
     const name = s.path.split('/').pop();
+    const live = F.info?.kind === 'markdown';
     const mark = h('span', { class: 'dirty', hidden: true }, 'unsaved');
     const status = h('span', { class: 'st' }, 'Ready');
     const pos = h('span', { class: 'pos' }, '');
-    const ta = h('textarea', {
+    const ta = live ? null : h('textarea', {
       class: 'fv-edit', spellcheck: 'false', wrap: F.info?.kind === 'code' ? 'off' : 'soft',
       'aria-label': `Source of ${s.path}`, oninput: changed, onclick: place, onkeyup: place,
     });
-    ta.value = s.text;   // the browser hands a textarea's value back with LF endings, whatever the file had
+    if (ta) ta.value = s.text;   // the browser hands a textarea's value back with LF endings, whatever the file had
+    const area = ta || h('div', { class: 'fv-live', 'aria-label': `Source of ${s.path}` });
+    const src = s.text.replace(/\r\n?/g, '\n');   // LF in the editor, like the textarea; saveEdit restores CRLF
+    let ed = null;   // the live editor, once loaded
     const bar = h('div', { class: 'fv-conflict', hidden: true });
     const saveBtn = h('button', { type: 'button', class: 'btn sm primary', title: 'Write the file on the Tower (⌘S / Ctrl+S, Shift+Enter or ⌘Enter)', disabled: true, onclick: () => saveEdit(false) }, 'Save');
     const cancelBtn = h('button', { type: 'button', class: 'btn sm', title: 'Back to the view (Esc)', onclick: () => leaveEdit() }, 'Cancel');
-    const e = { r: s.root, p: s.path, name, sha: s.sha, eol: s.eol, base: s.text, disk: null, busy: false, ta, mark, status, bar, saveBtn };
+    const get = () => ta ? ta.value : ed ? ed.get() : src;
+    const e = { r: s.root, p: s.path, name, sha: s.sha, eol: s.eol, base: get(), disk: null, busy: false, get, mark, status, bar, saveBtn };
     const box = h('div', { class: 'fv-ed' },
       h('div', { class: 'fv-head' },
         h('div', { class: 'fp', title: F.info?.abs || s.path, 'data-q': qPath(s.path) }, parent(s.path) ? `${parent(s.path)}/` : '', h('b', {}, name), ' ', mark),
         h('span', { class: 'meta' }, `${s.eol === 'crlf' ? 'CRLF' : 'LF'} · ${fmtSize(s.size)}`),
         status, saveBtn, cancelBtn),
-      bar, ta,
+      bar, area,
       h('div', { class: 'fv-edit-foot' }, pos, h('span', { class: 'grow' }),
         h('span', { class: 'hint' }, 'Shift+Enter or ⌘Enter saves · Enter newline · Esc closes')));
     box.addEventListener('keydown', editKeys);
     F.main.replaceChildren(box);
     F.main.scrollTop = 0;
     F.edit = e;                // after the swap: openFile() and showFiles() clear it
-    ta.selectionStart = ta.selectionEnd = 0;
-    ta.scrollTop = 0;
-    ta.focus();
-    place();
+    if (ta) {
+      ta.selectionStart = ta.selectionEnd = 0;
+      ta.scrollTop = 0;
+      ta.focus();
+      place();
+    } else {
+      // Shift+Enter / ⌘Enter and Esc are the editor's own keys (its keymap); ⌘S stays editKeys'
+      noteEditor(area, src, { save: () => { saveEdit(false); if (!dirty()) leaveEdit(); }, cancel: () => leaveEdit(), change: changed })
+        .then(x => { ed = x; if (F.edit === e) ed.focus(); else ed.destroy(); })
+        .catch(err => say(e, String(err?.message || err), 'err'));
+    }
 
     function changed() {
-      const d = ta.value !== e.base;
+      const d = get() !== e.base;
       e.mark.hidden = !d;
       e.saveBtn.disabled = !d || e.busy;
       say(e, d ? 'Unsaved changes' : 'Ready', d ? 'warn' : '');
@@ -936,7 +950,7 @@
    *  binding owns 's' (keys.js), so the keystroke reaches the file untouched. */
   function editKeys(ev) {
     const e = F.edit;
-    if (!e) return;
+    if (!e || ev.defaultPrevented) return;   // the live editor's keymap took it (Esc, Shift+Enter, ⌘Enter)
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 's') { ev.preventDefault(); ev.stopPropagation(); saveEdit(false); return; }
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); leaveEdit(); return; }
     if (ev.target !== e.ta) return;
@@ -950,7 +964,7 @@
     e.busy = true;
     e.saveBtn.disabled = true;
     say(e, 'Saving…', '');
-    const text = e.eol === 'crlf' ? e.ta.value.replace(/\r?\n/g, '\r\n') : e.ta.value;
+    const text = e.eol === 'crlf' ? e.get().replace(/\r?\n/g, '\r\n') : e.get();
     const res = await putJson({ r: e.r, p: e.p }, { text, base: overwrite ? e.disk : e.sha });
     if (F.edit !== e) return;                       // the pane moved on while the request was out
     e.busy = false;

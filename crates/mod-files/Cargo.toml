@@ -23,7 +23,6 @@ tracing.workspace = true
 # module contract (ADR 0006 / 0016): the kernel + tower-files only — never another module crate.
 tower-core.workspace = true
 tower-files.workspace = true
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # pure-Rust regex (fancy-regex), no onig/C: the default syntaxes + themes, classed HTML
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "html", "regex-fancy"] }
 # gitignore matching for the tree's "ignored" flag
