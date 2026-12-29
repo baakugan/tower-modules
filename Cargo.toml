@@ -25,7 +25,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 regex = "1"
 # a random 64-bit seed when a run does not pin one.
 rand = "0.8"
-# loopback HTTP to ComfyUI (:8188) and the model gate tw-gate (:8080) from the lab worker.
+# loopback HTTP: tower-labd → ComfyUI (:8188) and the model gate tw-gate (:8080); mod-lab → tower-labd (:8790).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
 rusqlite = { version = "0.37", features = ["bundled", "serde_json"] }
 serde = { version = "1", features = ["derive"] }
@@ -42,7 +42,7 @@ tracing = "0.1"
 # blocking HTTPS (rustls) for the Resend transport — one POST per mail, never retried.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 tower-core = { path = "../tower-core/crates/tower-core" }
-# file store helper (kernel crate): the module's own pictures live in <data>/lab/runs/... via Store.
+# file store helper (kernel crate): uploads and applied lab results go into the app's file store via Store.
 tower-files = { path = "../tower-core/crates/tower-files" }
 # queue daemon client only (tower-queued admission) — no daemon/axum/sqlite parts.
 tower-queue = { path = "../tower-core/crates/tower-queue", default-features = false, features = ["async"] }
