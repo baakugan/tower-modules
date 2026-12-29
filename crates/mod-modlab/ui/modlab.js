@@ -121,7 +121,7 @@
     const e = l.experiments.find(x => x.slug === slug);
     if (!e) { toast(mlT('missing', slug), 'err'); history.replaceState(null, '', '#modlab'); ML.shown = undefined; mlRoute(); return; }
     pageTitle('modlab', e.title);
-    $('#bar').replaceChildren(h('button', { class: 'btn', type: 'button', title: mlT('backTip'), onclick: () => { location.hash = '#modlab'; } }, mlT('back')));
+    $('#bar').replaceChildren(h('button', { class: 'btn', type: 'button', title: mlT('backTip'), 'data-href': '#modlab', 'data-title': mlT('back'), onclick: () => { location.hash = '#modlab'; } }, mlT('back')));
     $('#view').replaceChildren(waitBox());
     let html, css;
     try { [html, css] = await Promise.all([e.html ? mlText(slug, 'index.html') : '', e.css ? mlText(slug, 'style.css') : '']); }
