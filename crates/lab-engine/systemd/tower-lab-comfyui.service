@@ -10,9 +10,9 @@ ExecStart=%h/projects/ComfyUI/.venv/bin/python main.py --listen 127.0.0.1 --port
 Restart=no
 TimeoutStopSec=20
 # The lab yields first: capped, no swap, the first OOM victim, and systemd-oomd kills it under memory pressure.
-# Pre-measurement values (plan @triebwerk/plans:457 step 11 sets MemoryHigh = ram_mib + 2 GiB, MemoryMax = ram_mib + 6 GiB).
-MemoryHigh=38G
-MemoryMax=40G
+# Measured 2026-12-29 (plan @triebwerk/plans:457 step 11): Klein Freisteller peak anon 30118 MiB, memory.peak 31926 MiB, gpu1 VRAM 23050 MiB; ram_mib = anon peak + 4096 = 34214 → MemoryHigh = ram_mib + 2 GiB, MemoryMax = ram_mib + 6 GiB.
+MemoryHigh=36262M
+MemoryMax=40358M
 MemorySwapMax=0
 OOMScoreAdjust=1000
 ManagedOOMMemoryPressure=kill
