@@ -477,7 +477,6 @@ fn undo_hooks() -> Vec<Arc<dyn tower_core::undo::UndoHook>> {
 #[cfg(test)]
 pub(crate) mod testutil {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Undo `batch` through the kernel's `write::undo`, this module registered (idempotent). Returns the entities it
     /// touched, one per reverted entry.
@@ -486,28 +485,15 @@ pub(crate) mod testutil {
         db.write(|c| tower_core::write::undo(c, "tester", batch)).unwrap().into_iter().map(|(e, _)| e).collect()
     }
 
-    static N: AtomicUsize = AtomicUsize::new(0);
-
-    pub struct TempDb {
-        pub db: Db,
-        pub dir: PathBuf,
-    }
-    impl Drop for TempDb {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-    pub fn db() -> TempDb {
-        let dir = std::env::temp_dir().join(format!("mod-mail-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = Db::open(&dir.join("t.db")).unwrap();
-        db.write(|c| {
+    pub use tower_core::testkit::TempDb;
+    pub fn db() -> tower_core::testkit::TempDb {
+        let t = tower_core::testkit::TempDb::new("mod-mail-test");
+        t.db.write(|c| {
             tower_core::migrate_module(c, ID, MIGRATIONS)?;
             store::seed_default_template(c, Lang::De)
         })
         .unwrap();
-        TempDb { db, dir }
+        t
     }
     pub fn zeitwerk() -> MailInstance {
         let mut i = MailInstance::zeitwerk(None, NewsletterCfg::default());

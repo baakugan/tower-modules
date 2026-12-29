@@ -465,9 +465,8 @@ mod tests {
 
     #[test]
     fn html_from_text_with_cid_logo() {
-        let dir = std::env::temp_dir().join(format!("mod-mail-logo-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let logo = dir.join("red-signature.png");
+        let dir = tower_core::testkit::scratch("mod-mail-logo");
+        let logo = dir.path().join("red-signature.png");
         std::fs::write(&logo, b"\x89PNG fake").unwrap();
         let id = ident(Some(logo.clone()));
         let r = render_parts("Hallo {first_name}", "Hallo {first_name},\n\nZeile <1>\nZeile 2\n\n{logo}\n\nGrüße", Some("Herr Frank Biess"), "f@b.de", &ph(&[]), &id).unwrap();
@@ -480,7 +479,6 @@ mod tests {
         // no logo identity → no img at all
         let r2 = render_parts("S", "A\n\n{logo}\n\nB", None, "f@b.de", &ph(&[]), &ident(None)).unwrap();
         assert!(!r2.html.contains("<img"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

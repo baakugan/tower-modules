@@ -1029,8 +1029,8 @@ mod tests {
     use tower::ServiceExt;
 
     fn app(inst: MailInstance, t: &testutil::TempDb, f: Arc<FakeTransport>) -> Router {
-        let db = tower_core::Db::open(&t.dir.join("t.db")).unwrap();
-        let host = Arc::new(Host { db: Arc::new(db), data: t.dir.clone(), events: tokio::sync::broadcast::channel(8).0 });
+        let db = tower_core::Db::open(&t.path).unwrap();
+        let host = Arc::new(Host { db: Arc::new(db), data: t.dir().to_path_buf(), events: tokio::sync::broadcast::channel(8).0 });
         router(St { host, inst: Arc::new(inst), transport: f })
     }
     async fn call(r: &Router, m: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {

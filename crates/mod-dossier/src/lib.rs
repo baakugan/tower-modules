@@ -452,29 +452,11 @@ pub mod web {
 #[cfg(test)]
 pub(crate) mod testutil {
     use super::*;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tower_core::Db;
-
-    static N: AtomicUsize = AtomicUsize::new(0);
-
-    pub struct TempDb {
-        pub db: Db,
-        pub dir: PathBuf,
-    }
-    impl Drop for TempDb {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-    pub fn db() -> TempDb {
+    pub use tower_core::testkit::TempDb;
+    pub fn db() -> tower_core::testkit::TempDb {
         let mods: Vec<Arc<dyn Module>> = vec![Arc::new(DossierModule::new(DossierInstance::private()))];
         tower_core::module::init_registry(&mods).unwrap();
-        let dir = std::env::temp_dir().join(format!("mod-dossier-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = Db::open(&dir.join("t.db")).unwrap();
-        TempDb { db, dir }
+        tower_core::testkit::TempDb::new("mod-dossier-test")
     }
 }
 
@@ -547,7 +529,7 @@ mod tests {
         })
         .unwrap();
         let before = count("SELECT COUNT(*) FROM dossier_key");
-        let path = t.dir.join("t.db");
+        let path = t.path;
         let db = tower_core::Db::open(&path).unwrap();
         let n = |sql: &str| db.read(|c| Ok(c.query_row(sql, [], |r| r.get::<_, i64>(0))?)).unwrap();
         assert_eq!(n("SELECT COUNT(*) FROM pragma_table_info('dossier') WHERE name = 'opens'"), 1);
@@ -591,7 +573,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let path = t.dir.join("t.db");
+        let path = t.path;
         let imgs = |db: &tower_core::Db| {
             db.read(|c| {
                 let mut s = c.prepare("SELECT dossier_id, file_id, position FROM dossier_images ORDER BY id")?;

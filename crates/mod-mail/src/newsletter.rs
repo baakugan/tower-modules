@@ -1552,7 +1552,7 @@ mod tests {
     #[test]
     fn csv_reader_and_counts_from_an_export_folder() {
         let t = testutil::db();
-        let dir = t.dir.join("nl");
+        let dir = t.dir().join("nl");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("subscribed_email_audience_export_a1.csv"), "\u{feff}\"Email Addresse*\",Vorname*,Nachname*,TAGS\r\nfenke@gmx.de,,,\r\nanna@x.de,Anna,\"Müller, geb. \"\"X\"\"\",\"a\nb\"\r\n").unwrap();
         std::fs::write(dir.join("cleaned_email_audience_export_a1.csv"), "\"Email Addresse*\"\r\nx@y.de\r\n").unwrap();
@@ -1567,7 +1567,7 @@ mod tests {
 
 
     fn list_dir(t: &testutil::TempDb) -> PathBuf {
-        let dir = t.dir.join("nl");
+        let dir = t.dir().join("nl");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("subscribed_email_audience_export_a1.csv"),
@@ -1636,7 +1636,7 @@ mod tests {
         let t = testutil::db();
         let mut inst = crate::send::tests::live();
         inst.newsletter.subscriber_source = Some(list_dir(&t));
-        let logo = t.dir.join("wordmark@2x.png");
+        let logo = t.dir().join("wordmark@2x.png");
         std::fs::write(&logo, b"\x89PNG wordmark").unwrap();
         inst.newsletter.logo = Some(logo);
         inst.newsletter.accent = Some("#9b2929".into());
@@ -1711,7 +1711,7 @@ mod tests {
         let rl = t.db.read(|c| recipients(c, &inst)).unwrap();
         assert_eq!(rl.list, vec![("anna@x.de".to_string(), "Anna".to_string()), ("bob@y.de".to_string(), "Bob".to_string())]);
         assert_eq!(rl.excluded, json!({"invalid": 1, "duplicate": 1, "opted_out": 0, "blocked": 0}));
-        let ov = t.db.read(|c| overview(c, &inst, &t.dir)).unwrap();
+        let ov = t.db.read(|c| overview(c, &inst, &t.dir())).unwrap();
         assert_eq!((ov["subscribers"]["host"].as_bool(), ov["subscribers"]["subscribed"].as_i64(), ov["recipients"]["count"].as_i64()), (Some(true), Some(4), Some(2)), "raw host rows vs. the cleaned list");
         assert_eq!(ov["subscribers"]["counts"], json!({"Abonniert": 2, "Abgemeldet": 1}));
         // Abmelden of a known contact goes to the host, not to the local list
@@ -1746,10 +1746,10 @@ mod tests {
         let t = testutil::db();
         let mut inst = testutil::zeitwerk();
         // no writer configured → says so instead of failing obscurely
-        assert!(run_writer(&t.db, &inst, &t.dir, "brief", &[], "", Duration::from_secs(5)).unwrap_err().to_string().contains("kein Newsletter-Schreiber"));
-        let script = t.dir.join("w.sh");
+        assert!(run_writer(&t.db, &inst, &t.dir(), "brief", &[], "", Duration::from_secs(5)).unwrap_err().to_string().contains("kein Newsletter-Schreiber"));
+        let script = t.dir().join("w.sh");
         // the fake writer: echoes the brief, reports whether the API keys leaked, the agent, and that the status said running
-        std::fs::write(&script, format!("#!/bin/sh\nread b\necho \"DRAFT:$b key=${{ANTHROPIC_API_KEY:-none}} tok=${{ANTHROPIC_AUTH_TOKEN:-none}} agent=$MAIL_WRITER_AGENT\"\ngrep -q running {}\n", status_path(&t.dir).display())).unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\nread b\necho \"DRAFT:$b key=${{ANTHROPIC_API_KEY:-none}} tok=${{ANTHROPIC_AUTH_TOKEN:-none}} agent=$MAIL_WRITER_AGENT\"\ngrep -q running {}\n", status_path(&t.dir()).display())).unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(script.display().to_string());
         // SAFETY: test-only vars; the writer must never see them
@@ -1757,46 +1757,46 @@ mod tests {
             std::env::set_var("ANTHROPIC_API_KEY", "sk-test");
             std::env::set_var("ANTHROPIC_AUTH_TOKEN", "tok-test");
         }
-        assert!(run_writer(&t.db, &inst, &t.dir, "x", &[], "gpt", Duration::from_secs(5)).unwrap_err().to_string().contains("unknown writer agent"));
-        let r = run_writer(&t.db, &inst, &t.dir, "Herbst-Auktion", &[], "opus", Duration::from_secs(20)).unwrap();
+        assert!(run_writer(&t.db, &inst, &t.dir(), "x", &[], "gpt", Duration::from_secs(5)).unwrap_err().to_string().contains("unknown writer agent"));
+        let r = run_writer(&t.db, &inst, &t.dir(), "Herbst-Auktion", &[], "opus", Duration::from_secs(20)).unwrap();
         assert_eq!(r["state"], "done", "{r}");
         assert_eq!(r["text"], "DRAFT:Herbst-Auktion key=none tok=none agent=opus");
-        assert_eq!((writer_status(&t.dir)["state"].as_str(), writer_status(&t.dir)["agent"].as_str()), (Some("done"), Some("opus")));
-        let slow = t.dir.join("slow.sh");
+        assert_eq!((writer_status(&t.dir())["state"].as_str(), writer_status(&t.dir())["agent"].as_str()), (Some("done"), Some("opus")));
+        let slow = t.dir().join("slow.sh");
         std::fs::write(&slow, "#!/bin/sh\nsleep 5\necho late\n").unwrap();
         std::fs::set_permissions(&slow, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(slow.display().to_string());
-        let r = run_writer(&t.db, &inst, &t.dir, "x", &[], "", Duration::from_millis(300)).unwrap();
+        let r = run_writer(&t.db, &inst, &t.dir(), "x", &[], "", Duration::from_millis(300)).unwrap();
         assert!(r["error"].as_str().unwrap().contains("timed out"), "{r}");
         // Stop ends the run and the processes it started (its own group): the grandchild never writes its file
-        let late = t.dir.join("late.txt");
-        let stoppable = t.dir.join("stop.sh");
+        let late = t.dir().join("late.txt");
+        let stoppable = t.dir().join("stop.sh");
         std::fs::write(&stoppable, format!("#!/bin/sh\n(sleep 2; touch {}) &\nsleep 30\n", late.display())).unwrap();
         std::fs::set_permissions(&stoppable, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(stoppable.display().to_string());
         let (r, t0) = std::thread::scope(|s| {
-            let h = s.spawn(|| run_writer(&t.db, &inst, &t.dir, "x", &[], "qwen", Duration::from_secs(60)).unwrap());
+            let h = s.spawn(|| run_writer(&t.db, &inst, &t.dir(), "x", &[], "qwen", Duration::from_secs(60)).unwrap());
             let t0 = Instant::now();
-            while writer_status(&t.dir)["pid"].is_null() && t0.elapsed() < Duration::from_secs(5) {
+            while writer_status(&t.dir())["pid"].is_null() && t0.elapsed() < Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            assert!(request_writer_stop(&t.dir));
+            assert!(request_writer_stop(&t.dir()));
             (h.join().unwrap(), t0)
         });
         assert_eq!((r["state"].as_str(), r["agent"].as_str()), (Some("stopped"), Some("qwen")), "{r}");
         assert!(t0.elapsed() < Duration::from_secs(5), "Stop does not wait for the run");
         std::thread::sleep(Duration::from_millis(2500));
         assert!(!late.exists(), "the writer's children end with it");
-        assert!(!request_writer_stop(&t.dir), "nothing running → nothing to stop");
+        assert!(!request_writer_stop(&t.dir()), "nothing running → nothing to stop");
         // a running status no run of this process holds (the server restarted mid-run) reads as an error
-        write_status(&t.dir, &json!({"state": "running", "agent": "opus", "started_epoch": epoch_s(), "pid": 1})).unwrap();
-        assert_eq!((writer_status(&t.dir)["state"].as_str(), request_writer_stop(&t.dir)), (Some("error"), false));
+        write_status(&t.dir(), &json!({"state": "running", "agent": "opus", "started_epoch": epoch_s(), "pid": 1})).unwrap();
+        assert_eq!((writer_status(&t.dir())["state"].as_str(), request_writer_stop(&t.dir())), (Some("error"), false));
         // a failed agent reports its own words, even when it prints them on stdout (claude -p: an expired login)
-        let fail = t.dir.join("fail.sh");
+        let fail = t.dir().join("fail.sh");
         std::fs::write(&fail, "#!/bin/sh\necho 'Failed to authenticate: OAuth session expired and could not be refreshed'\nexit 1\n").unwrap();
         std::fs::set_permissions(&fail, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(fail.display().to_string());
-        let r = run_writer(&t.db, &inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
+        let r = run_writer(&t.db, &inst, &t.dir(), "x", &[], "", Duration::from_secs(10)).unwrap();
         assert_eq!((r["state"].as_str(), r["error"].as_str()), (Some("error"), Some("Failed to authenticate: OAuth session expired and could not be refreshed")));
         assert_eq!(writer_error(Some(2), "", " \n"), "writer exited 2 with no output");
         assert_eq!(clean_draft("```text\nHallo\n```"), "Hallo");
@@ -1807,23 +1807,23 @@ mod tests {
         let (s, t2) = split_subjects("Betreff: „Wassily Chair von Gavina“\n1. Betreff: Zehn Prozent bis Heiligabend\n\n- Subject 3: 'Neu im Showroom'\nBetreff: Zehn Prozent bis Heiligabend\n\nLiebe Freunde,\n\nBetreff: kein Kandidat");
         assert_eq!((s, t2.as_str()), (vec!["Wassily Chair von Gavina".to_string(), "Zehn Prozent bis Heiligabend".into(), "Neu im Showroom".into()], "Liebe Freunde,\n\nBetreff: kein Kandidat"));
         assert_eq!(split_subjects(&((1..=7).map(|i| format!("Betreff: K{i}")).collect::<Vec<_>>().join("\n") + "\n\nText")).0.len(), 5);
-        let subj = t.dir.join("subj.sh");
+        let subj = t.dir().join("subj.sh");
         std::fs::write(&subj, "#!/bin/sh\nprintf 'Betreff: Winter\\n\\nLiebe Freunde,\\nneu.\\n'\n").unwrap();
         std::fs::set_permissions(&subj, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         inst.newsletter.writer = Some(subj.display().to_string());
-        let r = run_writer(&t.db, &inst, &t.dir, "x", &[], "", Duration::from_secs(10)).unwrap();
+        let r = run_writer(&t.db, &inst, &t.dir(), "x", &[], "", Duration::from_secs(10)).unwrap();
         assert_eq!((r["subject"].as_str(), r["text"].as_str()), (Some("Winter"), Some("Liebe Freunde,\nneu.")), "{r}");
         assert_eq!((r["subjects"].clone(), r["draft_id"].is_i64()), (json!(["Winter"]), true), "{r}");
         assert_eq!(t.db.read(|c| drafts::get(c, r["draft_id"].as_i64().unwrap())).unwrap().unwrap().source, "writer");
         // a skill writer: claude -p with the prompt on stdin, run in the skill's project root
-        std::fs::create_dir_all(t.dir.join("proj/.claude/skills/gn")).unwrap();
-        let skill = t.dir.join("proj/.claude/skills/gn/SKILL.md");
+        std::fs::create_dir_all(t.dir().join("proj/.claude/skills/gn")).unwrap();
+        let skill = t.dir().join("proj/.claude/skills/gn/SKILL.md");
         std::fs::write(&skill, "x").unwrap();
-        let dir = t.dir.join("run");
+        let dir = t.dir().join("run");
         let run = writer_command(&skill.display().to_string(), "Herbst", agent("sonnet").unwrap(), &dir).unwrap();
         assert!(run.cmd.get_program().to_string_lossy().ends_with("claude"));
         assert_eq!(run.cmd.get_args().collect::<Vec<_>>(), vec!["-p", "--dangerously-skip-permissions", "--model", "claude-sonnet-5-5"]);
-        assert_eq!(run.cmd.get_current_dir(), Some(t.dir.join("proj").as_path()));
+        assert_eq!(run.cmd.get_current_dir(), Some(t.dir().join("proj").as_path()));
         assert!(run.input.contains("SKILL.md") && run.input.ends_with("BRIEF:\nHerbst\n") && run.out_file.is_none());
         assert!(run.cmd.get_envs().any(|(k, v)| k == "ANTHROPIC_API_KEY" && v.is_none()), "key removed from the child env");
         // the Qwen lane: a one-shot Hermes chat over a prompt file; the draft comes back in a file
@@ -1862,14 +1862,14 @@ mod tests {
         let mut inst = crate::send::tests::live().with_featured_source(Arc::new(Shop));
         inst.newsletter.subscriber_source = Some(list_dir(&t));
         // the 640 px thumbnail of item 7's cover in the kernel file store
-        std::fs::create_dir_all(t.dir.join("thumbs")).unwrap();
-        std::fs::write(t.dir.join("thumbs").join(format!("{}_640.jpg", "ab".repeat(32))), b"\xff\xd8JPEG").unwrap();
+        std::fs::create_dir_all(t.dir().join("thumbs")).unwrap();
+        std::fs::write(t.dir().join("thumbs").join(format!("{}_640.jpg", "ab".repeat(32))), b"\xff\xd8JPEG").unwrap();
         // the pick: saved, repeats and unknown ids dropped, order kept
         t.db.write(|c| drafts::create(c, None, Some(drafts::Content { featured: vec![7, 3], ..Default::default() }))).unwrap();
-        let feats = t.db.read(|c| load_features(c, &inst, &t.dir, &[7, 3, 7, 500])).unwrap();
+        let feats = t.db.read(|c| load_features(c, &inst, &t.dir(), &[7, 3, 7, 500])).unwrap();
         assert_eq!(feats.iter().map(|f| f.item.id).collect::<Vec<_>>(), vec![7, 3]);
         assert_eq!((feats[0].jpeg.as_deref(), feats[1].jpeg.as_deref()), (Some(&b"\xff\xd8JPEG"[..]), None));
-        let ov = t.db.read(|c| overview(c, &inst, &t.dir)).unwrap();
+        let ov = t.db.read(|c| overview(c, &inst, &t.dir())).unwrap();
         assert_eq!((ov["featured"]["label"].as_str(), ov["featured"]["items"][0]["code"].as_str(), ov["agents"][2].as_str()), (Some("Produkte"), Some("AD-7"), Some("qwen")));
         // the writer's {products} line marks the place: text above, grid, text below
         let d = Draft { text: "Oben.\n\n{products}\n\nUnten.\n{products}".into(), featured: feats.clone(), ..draft() };
@@ -1906,7 +1906,7 @@ mod tests {
         // without a featured source there is no picker and no grid
         let plain = crate::send::tests::live();
         assert!(t.db.read(|c| featured_items(c, &plain, &[7])).unwrap().is_empty());
-        assert!(t.db.read(|c| overview(c, &plain, &t.dir)).unwrap()["featured"].is_null());
+        assert!(t.db.read(|c| overview(c, &plain, &t.dir())).unwrap()["featured"].is_null());
     }
 
     fn rows(t: &testutil::TempDb) -> (i64, i64, i64) {
@@ -1932,7 +1932,7 @@ mod tests {
         assert!(run_campaign(&t.db, &inst, &f, &d, &digest_of(&t, &inst, &d), "philip", Duration::ZERO).unwrap_err().to_string().contains("wartet"));
         let id = r["campaign"].as_i64().unwrap();
         let f2 = FakeTransport::new();
-        let r = resume_campaign(&t.db, &inst, &t.dir, &f2, id, Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst, &t.dir(), &f2, id, Duration::ZERO).unwrap();
         assert_eq!((r["campaign"].as_i64(), r["state"].as_str(), r["sent"].as_i64(), r["done"].as_i64()), (Some(id), Some("done"), Some(3), Some(3)), "{r}");
         assert_eq!(f2.sent_count(), 2, "only the two not mailed yet");
         assert_eq!(rows(&t), (3, 3, 0));
@@ -1954,14 +1954,14 @@ mod tests {
         assert!(r["resume_at"].as_str().unwrap() > now().as_str(), "{r}");
         let f2 = FakeTransport::new();
         f2.then(Ok("r1".into())).then(Err(SendError::Unknown("HTTP 429: {\"name\":\"monthly_quota_exceeded\"}".into())));
-        let r = resume_campaign(&t.db, &inst, &t.dir, &f2, id, Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst, &t.dir(), &f2, id, Duration::ZERO).unwrap();
         assert_eq!((r["state"].as_str(), r["sent"].as_i64()), (Some("stopped"), Some(1)), "{r}");
         let f3 = FakeTransport::new();
         f3.then(Err(SendError::Unknown("network: timeout".into())));
-        let r = resume_campaign(&t.db, &inst, &t.dir, &f3, id, Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst, &t.dir(), &f3, id, Duration::ZERO).unwrap();
         assert_eq!((r["state"].as_str(), r["unknown"].as_i64()), (Some("error"), Some(1)), "{r}");
         assert_eq!(rows(&t), (2, 2, 1), "the unknown one keeps its pending claim");
-        let r = resume_campaign(&t.db, &inst, &t.dir, &FakeTransport::new(), id, Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst, &t.dir(), &FakeTransport::new(), id, Duration::ZERO).unwrap();
         assert_eq!((r["state"].as_str(), r["sent"].as_i64()), (Some("done"), Some(2)), "the pending address is never retried: {r}");
     }
 
@@ -1981,7 +1981,7 @@ mod tests {
         assert_eq!((r["sent"].as_i64(), r["state"].as_str()), (Some(1), Some("waiting")), "a custom mail today counts: {r}");
         assert!(r["note"].as_str().unwrap().contains("Tageslimit von 2"), "{r}");
         t.db.write(|c| Ok(c.execute("UPDATE mail_send SET created_at = '2000-01-01T00:00:00', sent_at = '2000-01-01T00:00:00'", [])?)).unwrap();
-        let r = resume_campaign(&t.db, &inst, &t.dir, &f, r["campaign"].as_i64().unwrap(), Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst, &t.dir(), &f, r["campaign"].as_i64().unwrap(), Duration::ZERO).unwrap();
         assert_eq!((r["sent"].as_i64(), r["state"].as_str(), f.sent_count()), (Some(3), Some("done"), 3), "{r}");
     }
 
@@ -1990,7 +1990,7 @@ mod tests {
         let t = testutil::db();
         let mut inst = crate::send::tests::live().with_featured_source(Arc::new(Shop)).with_newsletter_daily_limit(Some(1));
         inst.newsletter.subscriber_source = Some(list_dir(&t));
-        let feats = t.db.read(|c| load_features(c, &inst, &t.dir, &[3])).unwrap();
+        let feats = t.db.read(|c| load_features(c, &inst, &t.dir(), &[3])).unwrap();
         let d = Draft { featured: feats, ..draft() };
         let f = crate::transport::FakeTransport::new();
         let r = run_campaign(&t.db, &inst, &f, &d, &digest_of(&t, &inst, &d), "philip", Duration::ZERO).unwrap();
@@ -1999,7 +1999,7 @@ mod tests {
         t.db.write(|c| unsub_set(c, "bob@y.de", false, "philip", None)).unwrap();
         t.db.write(|c| Ok(c.execute("UPDATE mail_send SET created_at = '2000-01-01T00:00:00', sent_at = '2000-01-01T00:00:00'", [])?)).unwrap();
         let inst2 = { let mut i = inst.clone(); i.newsletter_daily_limit = None; i };
-        let r = resume_campaign(&t.db, &inst2, &t.dir, &f, r["campaign"].as_i64().unwrap(), Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst2, &t.dir(), &f, r["campaign"].as_i64().unwrap(), Duration::ZERO).unwrap();
         assert_eq!((r["state"].as_str(), r["recipients"].as_i64()), (Some("done"), Some(2)), "{r}");
         let to: Vec<String> = f.sent.lock().unwrap().iter().map(|m| m.to.clone()).collect();
         assert_eq!(to, vec!["anna@x.de", "carl@w.de"], "bob opted out overnight");
@@ -2018,7 +2018,7 @@ mod tests {
         assert_eq!(recover_orphans(&t.db, &inst).unwrap(), 1);
         let id = t.db.read(resume_due).unwrap().expect("due at once");
         let f = crate::transport::FakeTransport::new();
-        let r = resume_campaign(&t.db, &inst, &t.dir, &f, id, Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst, &t.dir(), &f, id, Duration::ZERO).unwrap();
         assert_eq!((r["state"].as_str(), f.sent_count()), (Some("done"), 2), "the in-flight address is never mailed twice: {r}");
     }
 
@@ -2038,7 +2038,7 @@ mod tests {
         assert_eq!((s["campaign"]["state"].as_str(), s["running"].as_bool()), (Some("stopped"), Some(false)));
         assert!(cancel(&t.db, &inst, id, "philip").unwrap_err().to_string().contains("wartet nicht"));
         let off = testutil::zeitwerk();
-        assert!(resume_campaign(&t.db, &off, &t.dir, &f, id, Duration::ZERO).unwrap_err().to_string().contains("switched off"));
+        assert!(resume_campaign(&t.db, &off, &t.dir(), &f, id, Duration::ZERO).unwrap_err().to_string().contains("switched off"));
     }
 
     #[test]
@@ -2046,16 +2046,16 @@ mod tests {
         let t = testutil::db();
         let mut inst = crate::send::tests::live().with_featured_source(Arc::new(Shop));
         inst.newsletter.subscriber_source = Some(list_dir(&t));
-        let feats = t.db.read(|c| load_features(c, &inst, &t.dir, &[3])).unwrap();
+        let feats = t.db.read(|c| load_features(c, &inst, &t.dir(), &[3])).unwrap();
         let d = Draft { featured: feats, ..draft() };
         let f = crate::transport::FakeTransport::new();
         f.then(Ok("r1".into())).then(Err(crate::transport::SendError::Unknown("network: timeout".into())));
         let id = run_campaign(&t.db, &inst, &f, &d, &digest_of(&t, &inst, &d), "philip", Duration::ZERO).unwrap()["campaign"].as_i64().unwrap();
         t.db.write(|c| Ok(c.execute("UPDATE mail_nl_campaign SET featured = '[]' WHERE id = ?", [id])?)).unwrap(); // a row from before 004
         t.db.write(|c| drafts::create(c, None, Some(drafts::Content { featured: vec![7], ..Default::default() }))).unwrap();
-        assert!(resume_campaign(&t.db, &inst, &t.dir, &f, id, Duration::ZERO).unwrap_err().to_string().contains("vor dem Update"));
+        assert!(resume_campaign(&t.db, &inst, &t.dir(), &f, id, Duration::ZERO).unwrap_err().to_string().contains("vor dem Update"));
         t.db.write(|c| drafts::create(c, None, Some(drafts::Content { featured: vec![3], ..Default::default() }))).unwrap();
-        let r = resume_campaign(&t.db, &inst, &t.dir, &f, id, Duration::ZERO).unwrap();
+        let r = resume_campaign(&t.db, &inst, &t.dir(), &f, id, Duration::ZERO).unwrap();
         assert_eq!(r["state"].as_str(), Some("done"), "{r}");
         let snap: String = t.db.read(|c| Ok(c.query_row("SELECT featured FROM mail_nl_campaign WHERE id = ?", [id], |r| r.get(0))?)).unwrap();
         assert!(snap.contains("AD-3"), "{snap}");

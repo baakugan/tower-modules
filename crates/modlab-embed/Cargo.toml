@@ -6,3 +6,6 @@ description = "Build helper of mod-modlab (ADR 0044): embeds an app's experiment
 
 # No dependencies on purpose: it runs in build scripts.
 [dependencies]
+
+[dev-dependencies]
+tower-core = { workspace = true, features = ["testkit"] }

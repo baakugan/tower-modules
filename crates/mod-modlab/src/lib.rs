@@ -392,13 +392,13 @@ mod tests {
 
     /// A temp app database. The module is registered (its migration runs in `Db::open`, its undo hook is the one
     /// `write::undo` finds); idempotent for every test of the process.
-    fn host(name: &str) -> (Arc<Host>, std::path::PathBuf) {
+    fn host(name: &str) -> (Arc<Host>, std::path::PathBuf, tower_core::testkit::TempDir) {
         tower_core::module::init_registry(&[Arc::new(ModlabModule::new(inst("TW", Lang::En))) as Arc<dyn Module>]).unwrap();
-        let path = std::env::temp_dir().join(format!("modlab-{name}-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = tower_core::testkit::scratch(&format!("modlab-{name}"));
+        let path = dir.path().join("t.db");
         let db = Db::open(&path).unwrap();
-        let host = Host { db: Arc::new(db), data: std::env::temp_dir(), events: tokio::sync::broadcast::channel(4).0 };
-        (Arc::new(host), path)
+        let host = Host { db: Arc::new(db), data: dir.path().to_path_buf(), events: tokio::sync::broadcast::channel(4).0 };
+        (Arc::new(host), path, dir)
     }
 
     async fn call(r: &axum::Router, method: &str, uri: &str, body: Option<String>, hdr: Option<(&str, &str)>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
@@ -451,25 +451,23 @@ mod tests {
 
     #[test]
     fn dev_dir_refuses_paths_out_of_it() {
-        let d = std::env::temp_dir().join(format!("modlab-dev-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("exp/sub")).unwrap();
-        std::fs::write(d.join("exp/sub/a.txt"), "ok").unwrap();
-        std::fs::write(d.join("exp/.secret"), "no").unwrap();
-        std::fs::write(d.join("outside.txt"), "no").unwrap();
-        std::os::unix::fs::symlink("/etc/hostname", d.join("exp/link.txt")).unwrap();
-        let src = Source::dir(&EXPERIMENTS, d.clone());
+        let d = tower_core::testkit::scratch("modlab-dev");
+        std::fs::create_dir_all(d.path().join("exp/sub")).unwrap();
+        std::fs::write(d.path().join("exp/sub/a.txt"), "ok").unwrap();
+        std::fs::write(d.path().join("exp/.secret"), "no").unwrap();
+        std::fs::write(d.path().join("outside.txt"), "no").unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", d.path().join("exp/link.txt")).unwrap();
+        let src = Source::dir(&EXPERIMENTS, d.path().to_path_buf());
         assert_eq!(src.file("exp", "sub/a.txt").as_deref(), Some(&b"ok"[..]));
         for (slug, p) in [("exp", "../outside.txt"), ("exp", "sub/../../outside.txt"), ("exp", ".secret"), ("exp", "/etc/hostname"), ("exp", "sub//a.txt"), ("..", "outside.txt"), (".", "outside.txt"), ("exp", "link.txt"), ("exp", "sub/a.rs")] {
             assert!(src.file(slug, p).is_none(), "{slug}/{p}");
         }
         assert!(!valid_path("") && !valid_path("a/") && valid_path("a/b.c-d_e"));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]
     async fn kv_routes() {
-        let (h, p) = host("kv");
+        let (h, _p, _dir) = host("kv");
         let r = router(h.clone(), &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
         assert_eq!(call(&r, "GET", "/kv/starter/count", None, None).await.0, StatusCode::NOT_FOUND);
         assert_eq!(call(&r, "PUT", "/kv/starter/count", Some("41".into()), None).await.0, StatusCode::OK);
@@ -507,14 +505,13 @@ mod tests {
         assert_eq!(js(&call(&r, "DELETE", "/kv/gone-exp", None, None).await.2)["deleted"], 2);
         assert_eq!(call(&r, "DELETE", "/kv/gone-exp", None, None).await.0, StatusCode::NOT_FOUND);
         assert!(js(&call(&r, "GET", "/orphans", None, None).await.2)["orphans"].as_array().unwrap().is_empty());
-        let _ = std::fs::remove_file(p);
     }
 
     /// `?undo=true` writes, the backend's undoable writes and an orphan drop are undo steps of the user; `write::undo`
     /// puts the previous value — or the absence of the key — back (ADR 0062).
     #[tokio::test]
     async fn kv_undo_steps() {
-        let (h, p) = host("undo");
+        let (h, _p, _dir) = host("undo");
         let r = router(h.clone(), &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
         let undo = |b: &Value| h.db.write(|c| tower_core::write::undo(c, "alice", b.as_i64().expect("a batch"))).unwrap();
         let get = |k: &str| Kv::new(h.db.clone(), "starter").get(k).unwrap();
@@ -553,12 +550,11 @@ mod tests {
         undo(&drop["batch"]);
         let gone = Kv::new(h.db.clone(), "gone-exp");
         assert_eq!((gone.get("x").unwrap(), gone.get("y").unwrap()), (Some(json!(1)), Some(json!([2]))));
-        let _ = std::fs::remove_file(p);
     }
 
     #[tokio::test]
     async fn experiments_and_assets_routes() {
-        let (h, p) = host("assets");
+        let (h, _p, _dir) = host("assets");
         let r = router(h, &inst("TW", Lang::En), Source::embedded(&EXPERIMENTS));
         let (st, _, b) = call(&r, "GET", "/experiments", None, None).await;
         assert_eq!(st, StatusCode::OK);
@@ -578,21 +574,18 @@ mod tests {
             assert_eq!(call(&r, "GET", bad, None, None).await.0, StatusCode::NOT_FOUND, "{bad}");
         }
         assert_eq!(call(&r, "GET", "/x/nope/ping", None, None).await.0, StatusCode::NOT_FOUND);
-        let _ = std::fs::remove_file(p);
     }
 
     /// The instance's env prefix names the outside-world flags and the dev-dir variable; its language the
     /// module's own error messages.
     #[tokio::test]
     async fn env_names_and_messages_follow_the_instance() {
-        let (h, p) = host("prefix");
-        let d = std::env::temp_dir().join(format!("modlab-prefix-dev-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let (h, _p, _dir) = host("prefix");
+        let d = tower_core::testkit::scratch("modlab-prefix-dev");
         // safe here: only this test reads these two variables, and nothing else in it reads the environment
         unsafe {
             std::env::set_var("ZWERK_MODLAB_STARTER_NET", "on");
-            std::env::set_var("ZWERK_MODLAB_DIR", &d);
+            std::env::set_var("ZWERK_MODLAB_DIR", d.path());
         }
         let zw = inst("ZWERK", Lang::De);
         assert!(Source::from_env(&EXPERIMENTS, &dev_env("ZWERK")).is_dev(), "ZWERK_MODLAB_DIR selects the dev dir");
@@ -609,7 +602,5 @@ mod tests {
             std::env::remove_var("ZWERK_MODLAB_STARTER_NET");
             std::env::remove_var("ZWERK_MODLAB_DIR");
         }
-        let _ = std::fs::remove_dir_all(&d);
-        let _ = std::fs::remove_file(p);
     }
 }

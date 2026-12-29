@@ -572,6 +572,22 @@ mod-local = { path = "crates/mod-local" }
         if name != "tower-modules" {
             i.repos.retain(|r| r.name != "tower-modules");   // a worktree stands in for tower-modules
         }
+        // the kernel path dep may point at a worktree of tower-core (../tower-core-<br>); the page names
+        // whatever the manifest on disk says, so the assertions follow it.
+        let kernel: &'static str = Box::leak(
+            std::fs::read_to_string(repo.join("Cargo.toml"))
+                .unwrap()
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("tower-core = { path = \"../")?.split("/crates/").next())
+                .unwrap_or("tower-core")
+                .to_string()
+                .into_boxed_str(),
+        );
+        if kernel != "tower-core" {
+            // the worktree's kernel dir is an extra repo row: the app's path deps name it, the kernel
+            // page itself stays the canonical one
+            i.repos.push(Repo { name: kernel, icon: "⚙", role: "The kernel (worktree)" });
+        }
         let (i, w) = wiki(i);
         let pg = i.page(&w, &format!("repo:{name}")).unwrap();
         let sec = |p: &Value, id: &str| p["sections"].as_array().unwrap().iter().find(|s| s["id"] == id).cloned().unwrap_or(Value::Null);
@@ -579,18 +595,20 @@ mod-local = { path = "crates/mod-local" }
         assert!(built["items"].as_array().unwrap().iter().any(|x| x["name"] == "mod-lab"), "{built}");
         assert_eq!(pg["repo"], name);
         let uses = sec(&pg, "uses");
-        assert!(uses["items"].as_array().unwrap().iter().any(|x| x["ref"] == "repo:tower-core"), "{uses}");
+        assert!(uses["items"].as_array().unwrap().iter().any(|x| x["ref"] == format!("repo:{kernel}")), "{uses}");
         let hist = sec(&pg, "history");
         assert!(!hist["items"].as_array().unwrap().is_empty());
-        let kernel = i.page(&w, "repo:tower-core").unwrap();
-        assert_eq!(kernel["stats"][0]["value"], "Kernel");
-        assert!(sec(&kernel, "used_by")["items"].as_array().unwrap().iter().any(|x| x["ref"] == format!("repo:{name}")), "{kernel}");
+        let kpage = i.page(&w, "repo:tower-core").unwrap();
+        assert_eq!(kpage["stats"][0]["value"], "Kernel");
+        if kernel == "tower-core" {
+            assert!(sec(&kpage, "used_by")["items"].as_array().unwrap().iter().any(|x| x["ref"] == format!("repo:{name}")), "{kpage}");
+        }
         let s = i.summary();
         assert_eq!(s["repos"][0]["version"], "9.9.9", "the app row shows the app's version");
         assert_eq!(s["lang"], "en");
         let o = i.page(&w, "repos").unwrap();
         assert_eq!(o["sections"][0]["items"].as_array().unwrap().len(), i.repos.len());
         assert!(o["stats"][0]["value"].as_str().unwrap().ends_with(" 9.9.9"));
-        assert!(sec(&o, "deps")["items"].as_array().unwrap().iter().any(|x| x["name"] == format!("{name} → tower-core")), "{o}");
+        assert!(sec(&o, "deps")["items"].as_array().unwrap().iter().any(|x| x["name"] == format!("{name} → {kernel}")), "{o}");
     }
 }
