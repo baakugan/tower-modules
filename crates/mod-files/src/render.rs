@@ -1,14 +1,14 @@
 //! Server-side rendering (ADR 0024 §5): Obsidian-flavoured Markdown, CSV tables and highlighted code, as HTML that
-//! needs no script. Raw HTML in a note is rendered as text and `javascript:` links are neutered (the
-//! kernel's `md::render` rule); links and embeds point only at this module's own addresses.
+//! needs no script. Markdown goes through the kernel renderer (`tower_core::md`, ADR 0065: raw HTML as text, the
+//! generic constructs); this module resolves its links and embeds — only to its own addresses — and highlights code.
 
 use crate::access::Root;
 use crate::index::Index;
-use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd, html};
 use std::sync::OnceLock;
 use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
+use tower_core::md::{self, Dest, Embed, enc, slug};
 
 const CLASS: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "sy-" };
 /// Highlighting above this size is skipped (plain, still numbered): fancy-regex on megabytes takes seconds.
@@ -27,32 +27,6 @@ pub fn esc(s: &str) -> String {
         }
     }
     o
-}
-
-/// Percent-encode a query/hash value (keeps `/` readable; space → %20, never `+`).
-pub fn enc(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
-            o.push(b as char);
-        } else {
-            o.push_str(&format!("%{b:02X}"));
-        }
-    }
-    o
-}
-
-/// Obsidian-ish heading slug, shared by heading ids and `[[note#Heading]]` links.
-pub fn slug(s: &str) -> String {
-    let mut o = String::new();
-    for c in s.trim().chars().flat_map(char::to_lowercase) {
-        if c.is_alphanumeric() {
-            o.push(c);
-        } else if !o.ends_with('-') {
-            o.push('-');
-        }
-    }
-    o.trim_matches('-').to_string()
 }
 
 pub fn file_href(root: &str, rel: &str, heading: Option<&str>) -> String {
@@ -181,6 +155,60 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The files module's half of rendering (the kernel's `md::render`, ADR 0065): links and embeds resolve against the
+/// root's index, relative to the note; code blocks are highlighted.
+impl md::Links for Ctx<'_> {
+    fn link(&self, dest: Dest, title: &str) -> Option<String> {
+        let (root, cur, index) = (self.root, self.cur, self.index);
+        Some(match dest {
+            Dest::Wiki(target) => self.wiki_open(target),
+            Dest::Url(u) if u.starts_with('#') => format!("<a href=\"{}\">", esc(&file_href(&root.key, cur, Some(&u[1..])))),
+            Dest::Url(u) if is_external(u) => {
+                let web = u.starts_with("http://") || u.starts_with("https://");
+                let blank = if web { " target=\"_blank\" rel=\"noopener noreferrer\"" } else { "" };
+                let t = if title.is_empty() { String::new() } else { format!(" title=\"{}\"", esc(title)) };
+                format!("<a href=\"{}\"{}{}>", esc(u), t, blank)
+            }
+            // `javascript:` and every other unknown scheme never reach an href
+            Dest::Url(u) if u.contains(':') => "<a class=\"wl unresolved\">".to_string(),
+            Dest::Url(u) => {
+                let raw = pct_decode(u);
+                let (path, heading) = match raw.split_once('#') {
+                    Some((p, h)) => (p.to_string(), Some(h.to_string())),
+                    None => (raw.clone(), None),
+                };
+                match join_rel(cur, &path).and_then(|r| index.resolve(root, cur, &r).or_else(|| index.resolve(root, cur, &path))) {
+                    Some(r) => format!("<a class=\"wl\" href=\"{}\">", esc(&file_href(&root.key, &r, heading.as_deref()))),
+                    None => format!("<a class=\"wl unresolved\" title=\"Not found: {}\">", esc(&path)),
+                }
+            }
+        })
+    }
+
+    fn embed(&self, dest: Dest) -> Option<Embed> {
+        let (root, cur, index) = (self.root, self.cur, self.index);
+        let raw = match dest {
+            Dest::Wiki(t) | Dest::Url(t) => t,
+        };
+        let target = pct_decode(raw.split('|').next().unwrap_or(raw));
+        let resolved = match dest {
+            Dest::Url(u) if is_external(u) => None, // external images are blocked by the CSP anyway; the alt text shows
+            Dest::Wiki(_) => index.resolve(root, cur, &target),
+            Dest::Url(_) => join_rel(cur, &target).and_then(|r| index.resolve(root, cur, &r)).or_else(|| index.resolve(root, cur, &target)),
+        };
+        Some(match resolved {
+            Some(rel) if is_image_ext(&ext_of(&rel)) => Embed::Img(raw_href(&root.key, &rel)),
+            // `![[note]]` / `![[doc.pdf]]`: a link, no transclusion in v1
+            Some(rel) => Embed::Wrap(format!("<a class=\"wl embed\" href=\"{}\">↪ ", esc(&file_href(&root.key, &rel, None))), "</a>"),
+            None => Embed::Wrap(format!("<span class=\"wl unresolved\" title=\"Not found: {}\">", esc(&target)), "</span>"),
+        })
+    }
+
+    fn code_block(&self, lang: &str, src: &str) -> Option<String> {
+        Some(code_block(src, lang))
+    }
+}
+
 /// Render one note. `cur` = its root-relative path (for relative links).
 pub fn markdown(src: &str, root: &Root, index: &Index, cur: &str) -> Note {
     let ctx = Ctx { root, index, cur };
@@ -192,126 +220,7 @@ pub fn markdown(src: &str, root: &Root, index: &Index, cur: &str) -> Note {
             .collect::<Vec<_>>(),
         _ => vec![(String::new(), format!("<pre>{}</pre>", esc(y)))],
     });
-
-    let mut opts = Options::empty();
-    opts.insert(Options::ENABLE_TABLES);
-    opts.insert(Options::ENABLE_TASKLISTS);
-    opts.insert(Options::ENABLE_STRIKETHROUGH);
-    opts.insert(Options::ENABLE_FOOTNOTES);
-    opts.insert(Options::ENABLE_WIKILINKS);
-    // 1) the kernel rule: raw HTML → text; `javascript:` and other unknown schemes never reach an href
-    let evs: Vec<Event> = Parser::new_ext(body, opts)
-        .map(|e| match e {
-            Event::Html(s) | Event::InlineHtml(s) => Event::Text(s),
-            e => e,
-        })
-        .collect();
-    let evs = callouts(evs);
-    let evs = headings(evs);
-
-    let mut out_evs: Vec<Event> = Vec::with_capacity(evs.len());
-    let mut link_stack: Vec<bool> = Vec::new(); // true = we emitted our own <a>
-    let mut img_stack: Vec<Option<&'static str>> = Vec::new(); // Some(close tag) = image replaced by a link/span
-    let mut code: Option<(String, String)> = None; // (lang, text) of an open fenced block
-    for e in evs {
-        if let Some((_, buf)) = code.as_mut() {
-            match e {
-                Event::Text(t) => buf.push_str(&t),
-                Event::End(TagEnd::CodeBlock) => {
-                    let (lang, buf) = code.take().unwrap();
-                    out_evs.push(Event::Html(CowStr::from(code_block(&buf, &lang))));
-                }
-                _ => {}
-            }
-            continue;
-        }
-        match e {
-            Event::Start(Tag::CodeBlock(kind)) => {
-                let lang = match kind {
-                    CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_string(),
-                    CodeBlockKind::Indented => String::new(),
-                };
-                code = Some((lang, String::new()));
-            }
-            Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
-                let html = match link_type {
-                    LinkType::WikiLink { .. } => Some(ctx.wiki_open(&dest_url)),
-                    _ if dest_url.starts_with('#') => {
-                        Some(format!("<a href=\"{}\">", esc(&file_href(&root.key, cur, Some(&dest_url[1..])))))
-                    }
-                    _ if is_external(&dest_url) => {
-                        let web = dest_url.starts_with("http://") || dest_url.starts_with("https://");
-                        let blank = if web { " target=\"_blank\" rel=\"noopener noreferrer\"" } else { "" };
-                        let t = if title.is_empty() { String::new() } else { format!(" title=\"{}\"", esc(&title)) };
-                        Some(format!("<a href=\"{}\"{}{}>", esc(&dest_url), t, blank))
-                    }
-                    _ if dest_url.contains(':') => Some("<a class=\"wl unresolved\">".to_string()),
-                    _ => {
-                        let raw = pct_decode(&dest_url);
-                        let (path, heading) = match raw.split_once('#') {
-                            Some((p, h)) => (p.to_string(), Some(h.to_string())),
-                            None => (raw.clone(), None),
-                        };
-                        let rel = join_rel(cur, &path);
-                        Some(match rel.and_then(|r| index.resolve(root, cur, &r).or_else(|| index.resolve(root, cur, &path))) {
-                            Some(r) => format!("<a class=\"wl\" href=\"{}\">", esc(&file_href(&root.key, &r, heading.as_deref()))),
-                            None => format!("<a class=\"wl unresolved\" title=\"Not found: {}\">", esc(&path)),
-                        })
-                    }
-                };
-                match html {
-                    Some(h) => {
-                        link_stack.push(true);
-                        out_evs.push(Event::Html(CowStr::from(h)));
-                    }
-                    None => {
-                        link_stack.push(false);
-                        out_evs.push(Event::Start(Tag::Link { link_type, dest_url, title, id }));
-                    }
-                }
-            }
-            Event::End(TagEnd::Link) => {
-                if link_stack.pop().unwrap_or(false) {
-                    out_evs.push(Event::Html("</a>".into()));
-                } else {
-                    out_evs.push(Event::End(TagEnd::Link));
-                }
-            }
-            Event::Start(Tag::Image { link_type, dest_url, title, id }) => {
-                let target = pct_decode(dest_url.split('|').next().unwrap_or(&dest_url));
-                let resolved = if is_external(&dest_url) {
-                    None // external images are blocked by the CSP anyway; show the alt text as a link
-                } else if matches!(link_type, LinkType::WikiLink { .. }) {
-                    index.resolve(root, cur, &target)
-                } else {
-                    join_rel(cur, &target).and_then(|r| index.resolve(root, cur, &r)).or_else(|| index.resolve(root, cur, &target))
-                };
-                match resolved {
-                    Some(rel) if is_image_ext(&ext_of(&rel)) => {
-                        img_stack.push(None);
-                        out_evs.push(Event::Start(Tag::Image { link_type: LinkType::Inline, dest_url: raw_href(&root.key, &rel).into(), title, id }));
-                    }
-                    // `![[note]]` / `![[doc.pdf]]`: a link, no transclusion in v1
-                    Some(rel) => {
-                        img_stack.push(Some("</a>"));
-                        out_evs.push(Event::Html(CowStr::from(format!("<a class=\"wl embed\" href=\"{}\">↪ ", esc(&file_href(&root.key, &rel, None))))));
-                    }
-                    None => {
-                        img_stack.push(Some("</span>"));
-                        out_evs.push(Event::Html(CowStr::from(format!("<span class=\"wl unresolved\" title=\"Not found: {}\">", esc(&target)))));
-                    }
-                }
-            }
-            Event::End(TagEnd::Image) => match img_stack.pop().flatten() {
-                Some(close) => out_evs.push(Event::Html(close.into())),
-                None => out_evs.push(Event::End(TagEnd::Image)),
-            },
-            e => out_evs.push(e),
-        }
-    }
-    let mut out = String::new();
-    html::push_html(&mut out, out_evs.into_iter());
-    Note { frontmatter, html: out }
+    Note { frontmatter, html: md::render(body, &ctx) }
 }
 
 /// `dir/of/cur.md` + `../x.md` → `dir/x.md` (lexically; None if it climbs out of the root).
@@ -330,108 +239,6 @@ fn join_rel(cur: &str, link: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
-}
-
-/// `> [!type] title` → a styled box. Works on the event list: the first line of a blockquote's first
-/// paragraph is the callout header.
-fn callouts(evs: Vec<Event<'_>>) -> Vec<Event<'_>> {
-    let mut out = Vec::with_capacity(evs.len());
-    let mut stack: Vec<bool> = Vec::new();
-    let mut i = 0;
-    while i < evs.len() {
-        match &evs[i] {
-            Event::Start(Tag::BlockQuote(_)) => {
-                // first line text of the first paragraph
-                let mut j = i + 1;
-                let mut header: Option<(String, String, usize)> = None;
-                if matches!(evs.get(j), Some(Event::Start(Tag::Paragraph))) {
-                    j += 1;
-                    let mut line = String::new();
-                    let mut k = j;
-                    while let Some(e) = evs.get(k) {
-                        match e {
-                            Event::Text(t) | Event::Code(t) => line.push_str(t),
-                            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph) => break,
-                            _ => {}
-                        }
-                        k += 1;
-                    }
-                    if let Some(rest) = line.trim_start().strip_prefix("[!")
-                        && let Some((kind, title)) = rest.split_once(']')
-                        && !kind.is_empty()
-                        && kind.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-                    {
-                        let title = title.trim_start_matches(['+', '-']).trim().to_string();
-                        header = Some((kind.to_lowercase(), title, k));
-                    }
-                }
-                match header {
-                    Some((kind, title, end)) => {
-                        let title = if title.is_empty() {
-                            let mut c = kind.chars();
-                            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-                        } else {
-                            title
-                        };
-                        out.push(Event::Html(CowStr::from(format!(
-                            "<div class=\"fv-callout\" data-callout=\"{}\"><div class=\"fv-callout-title\">{}</div><div class=\"fv-callout-body\">",
-                            esc(&kind),
-                            esc(&title)
-                        ))));
-                        stack.push(true);
-                        // skip the header line; keep the paragraph if the body continues in it
-                        match evs.get(end) {
-                            Some(Event::End(TagEnd::Paragraph)) => i = end + 1,
-                            _ => {
-                                out.push(Event::Start(Tag::Paragraph));
-                                i = end + 1;
-                            }
-                        }
-                        continue;
-                    }
-                    None => {
-                        stack.push(false);
-                        out.push(evs[i].clone());
-                    }
-                }
-            }
-            Event::End(TagEnd::BlockQuote(_)) => {
-                if stack.pop().unwrap_or(false) {
-                    out.push(Event::Html("</div></div>\n".into()));
-                } else {
-                    out.push(evs[i].clone());
-                }
-            }
-            e => out.push(e.clone()),
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Give every heading an id (`h-<slug>`) so `[[note#Heading]]` can scroll to it.
-fn headings(mut evs: Vec<Event<'_>>) -> Vec<Event<'_>> {
-    let mut seen: std::collections::HashMap<String, usize> = Default::default();
-    for i in 0..evs.len() {
-        let Event::Start(Tag::Heading { level, id: None, .. }) = &evs[i] else { continue };
-        let level: HeadingLevel = *level;
-        let mut text = String::new();
-        for e in &evs[i + 1..] {
-            match e {
-                Event::End(TagEnd::Heading(_)) => break,
-                Event::Text(t) | Event::Code(t) => text.push_str(t),
-                _ => {}
-            }
-        }
-        let mut s = slug(&text);
-        let n = seen.entry(s.clone()).or_insert(0);
-        if *n > 0 {
-            s = format!("{s}-{n}");
-        }
-        *n += 1;
-        evs[i] = Event::Start(Tag::Heading { level, id: Some(format!("h-{s}").into()), classes: vec![], attrs: vec![] });
-    }
-    evs
 }
 
 // ── code ────────────────────────────────────────────────────────────────────────────────────────
@@ -761,7 +568,7 @@ mod tests {
         assert_eq!(fm[0], ("tags".into(), "a, b".into()));
         assert!(fm[1].1.contains("<a class=\"wl\" href=\"#files&amp;r=vault&amp;p=notes/Target%20Note.md\">"), "{:?}", fm[1]);
         let h = n.html;
-        assert!(h.contains("<div class=\"fv-callout\" data-callout=\"warning\"><div class=\"fv-callout-title\">Careful</div>"), "{h}");
+        assert!(h.contains("<blockquote class=\"markdown-alert markdown-alert-warning\">\n<p class=\"markdown-alert-title\">Careful</p>\n<p>body text</p>"), "{h}");
         assert!(h.contains("body text"), "{h}");
         assert!(!h.contains("[!warning]"), "{h}");
         assert!(h.contains("type=\"checkbox\""), "{h}");
@@ -812,11 +619,21 @@ mod tests {
         assert!(h4.contains("<table>"), "{h4}");
     }
 
+    /// ADR 0065 fixture: `tests/vault/index.md` holds every construct a vault note uses (frontmatter, wiki links with
+    /// alias and heading, relative links, embeds, callouts, tasks, tables, code, footnotes); `tests/vault.html` is what
+    /// this module makes of it — the pre-ADR output except where the ADR lists a difference (callout markup, code spans).
+    #[test]
+    fn vault_fixture_renders_as_recorded() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vault");
+        let roots = parse_roots(&format!("vault={dir}"));
+        let idx = Index::build(&roots[0]);
+        let src = fs::read_to_string(format!("{dir}/index.md")).unwrap();
+        assert_eq!(markdown(&src, &roots[0], &idx, "index.md").html, include_str!("../tests/vault.html"));
+    }
+
     #[test]
     fn slugs_and_encoding() {
-        assert_eq!(slug("Some Heading!"), "some-heading");
-        assert_eq!(slug("Übersicht 2026"), "übersicht-2026");
-        assert_eq!(enc("a b+c&d/é"), "a%20b%2Bc%26d/%C3%A9");
+        assert_eq!(file_href("vault", "a b/Ü.md", Some("Some Heading!")), "#files&r=vault&p=a%20b/%C3%9C.md&h=some-heading");
         assert_eq!(join_rel("a/b/c.md", "../x.md").as_deref(), Some("a/x.md"));
         assert_eq!(join_rel("c.md", "../x.md"), None);
         assert_eq!(pct_decode("Target%20Note.md"), "Target Note.md");
