@@ -1,21 +1,22 @@
 //! The tool registry: every tool a run can name. Stable ids (stored in history), an i18n label key (the frontends
-//! render it), the input kind and the user params it reads. Which engine runs a tool is `engines.toml` data; the
-//! three legacy mode names stay accepted on input.
+//! render it), the English title of machine-facing texts (the queue row), the input kind and the user params it
+//! reads. Which engine runs a tool is `engines.toml` data; the three legacy mode names stay accepted on input.
 
 use lab_engine::wire::InputKind;
 
 pub struct Tool {
     pub id: &'static str,
     pub label_key: &'static str,
+    pub title: &'static str,
     pub input: InputKind,
     pub params: &'static [&'static str],
 }
 
 pub const TOOLS: &[Tool] = &[
-    Tool { id: "freisteller", label_key: "lab.tool.freisteller", input: InputKind::Image, params: &["no_wheels", "mirror_clean", "prompt"] },
-    Tool { id: "bearbeiten", label_key: "lab.tool.bearbeiten", input: InputKind::Image, params: &["prompt"] },
-    Tool { id: "umfaerben", label_key: "lab.tool.umfaerben", input: InputKind::Image, params: &["target", "value", "hex", "extra"] },
-    Tool { id: "factorize", label_key: "lab.tool.factorize", input: InputKind::Model3d, params: &["directions", "seed", "target_px", "post"] },
+    Tool { id: "freisteller", label_key: "lab.tool.freisteller", title: "Cutout", input: InputKind::Image, params: &["no_wheels", "mirror_clean", "prompt"] },
+    Tool { id: "bearbeiten", label_key: "lab.tool.bearbeiten", title: "Edit", input: InputKind::Image, params: &["prompt"] },
+    Tool { id: "umfaerben", label_key: "lab.tool.umfaerben", title: "Recolor", input: InputKind::Image, params: &["target", "value", "hex", "extra"] },
+    Tool { id: "factorize", label_key: "lab.tool.factorize", title: "Factorize", input: InputKind::Model3d, params: &["directions", "seed", "target_px", "post"] },
 ];
 
 /// Legacy mode string → tool id. Accepted on input, never emitted.

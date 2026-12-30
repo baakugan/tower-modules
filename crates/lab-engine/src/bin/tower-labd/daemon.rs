@@ -90,6 +90,8 @@ struct State {
     last_abort: Option<Coded>,
     release: Option<ReleaseReq>,
     last_activity: Instant,
+    /// run id → its record job at the queue (open until the run ends; a run sent back to pending keeps it)
+    records: BTreeMap<i64, u64>,
 }
 
 pub struct Daemon {
@@ -162,6 +164,7 @@ impl Daemon {
                 last_abort: None,
                 release: None,
                 last_activity: Instant::now(),
+                records: BTreeMap::new(),
             }),
             wake: Notify::new(),
         }
@@ -274,13 +277,56 @@ impl Daemon {
                 _ = sleep(TICK) => {}
             }
             self.housekeeping().await;
+            self.close_records().await;
             match self.store.next_pending() {
                 Ok(Some(run)) => {
+                    self.open_record(&run).await;
                     self.process(run).await;
+                    self.close_records().await;
                     self.st().last_activity = Instant::now();
                 }
                 Ok(None) => {}
                 Err(e) => self.log(format!("next run: {e}")),
+            }
+        }
+    }
+
+    // ── the runs' record jobs (the queue's job list) ──
+
+    /// Open the run's record job unless it has one. Best effort: a queue that refuses it costs the row, not the run.
+    async fn open_record(&self, run: &Run) {
+        if self.st().records.contains_key(&run.id) {
+            return;
+        }
+        let tool = crate::tools::get(&run.tool).map_or(run.tool.as_str(), |t| t.title);
+        match self.queue.start_job(queue::run_job(run, tool)).await {
+            Ok(it) => {
+                self.st().records.insert(run.id, it.id);
+            }
+            Err(e) => self.log(format!("run {}: record job: {e}", run.id)),
+        }
+    }
+
+    /// End the record jobs of runs that ended — after a run, and between runs for one cancelled while pending.
+    async fn close_records(&self) {
+        let open: Vec<(i64, u64)> = self.st().records.iter().map(|(r, j)| (*r, *j)).collect();
+        for (id, job) in open {
+            let end = match self.store.get(id) {
+                Ok(Some(r)) => match r.status {
+                    RunStatus::Pending | RunStatus::Running => continue,
+                    RunStatus::Done => queue::RunEnd::Done,
+                    RunStatus::Error => queue::RunEnd::Failed(r.error.map_or_else(|| "error".into(), |c| c.code)),
+                    RunStatus::Cancelled => queue::RunEnd::Cancelled,
+                },
+                Ok(None) => queue::RunEnd::Cancelled,
+                Err(e) => {
+                    self.log(format!("run {id}: {e}"));
+                    continue;
+                }
+            };
+            self.st().records.remove(&id);
+            if let Err(e) = self.queue.end_job(job, end).await {
+                self.log(format!("run {id}: record job {job}: {e}"));
             }
         }
     }
@@ -822,10 +868,20 @@ impl Daemon {
     pub async fn renewer(self: Arc<Self>) {
         loop {
             sleep(RENEW_EVERY).await;
-            let (lease, proxy) = {
+            let (lease, proxy, records) = {
                 let st = self.st();
-                (st.lease, st.proxy)
+                (st.lease, st.proxy, st.records.clone())
             };
+            for (run, job) in records {
+                if let Err(QErr::Refused(m)) = self.queue.job_renew(job).await {
+                    // expired at the queue (the daemon was away): the row is gone, the run goes on
+                    self.log(format!("run {run}: record job {job} is gone: {m}"));
+                    let mut st = self.st();
+                    if st.records.get(&run) == Some(&job) {
+                        st.records.remove(&run);
+                    }
+                }
+            }
             if let Some(id) = proxy
                 && let Err(QErr::Refused(_)) = self.queue.renew(id).await
             {
