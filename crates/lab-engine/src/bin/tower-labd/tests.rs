@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
 use tower_queue::sched::{DevKind, Device, Resources, Sched, Timing};
-use tower_queue::{Item, NewLease, State};
+use tower_queue::{Item, NewJob, NewLease, State};
 
 // ── fakes ──
 
@@ -190,6 +190,25 @@ impl Queue for FakeQueue {
     }
     fn active(&self) -> BoxFut<QRes<Vec<Item>>> {
         let r = self.op(|_, _| Ok(())).map(|_| self.items().into_iter().filter(|i| !i.state.is_terminal()).collect());
+        Box::pin(async move { r })
+    }
+    fn start_job(&self, j: NewJob) -> BoxFut<QRes<Item>> {
+        let r = self.op(|s, now| s.enqueue(j, now)).and_then(|it| {
+            self.ids.lock().unwrap().push(it.id);
+            self.op(|s, now| s.take(it.id, now).map(|(i, _)| i))
+        });
+        Box::pin(async move { r })
+    }
+    fn job_renew(&self, id: u64) -> BoxFut<QRes<Item>> {
+        let r = self.op(|s, now| s.renew(id, now));
+        Box::pin(async move { r })
+    }
+    fn end_job(&self, id: u64, end: queue::RunEnd) -> BoxFut<QRes<Item>> {
+        let r = self.op(|s, now| match end {
+            queue::RunEnd::Done => s.step_done(id, true, None, now),
+            queue::RunEnd::Failed(e) => s.step_done(id, false, Some(e), now),
+            queue::RunEnd::Cancelled => s.cancel(id, now),
+        });
         Box::pin(async move { r })
     }
 }
@@ -647,6 +666,39 @@ async fn release_while_admitted_holds_then_yields() {
     until(10, "waiter granted", || r.q.items().iter().any(|i| i.id == waiter.id && i.state == State::Running)).await;
     until(10, "waiting_gpu", || r.phase(id).is_some_and(|p| p.code == "waiting_gpu" && p.args["holder"] == "model")).await;
     assert_eq!((r.status(id), r.host.starts()), (RunStatus::Pending, 0));
+    let rows = r.q.of(queue::RUN_HOLDER);
+    assert_eq!((rows.len(), rows[0].state), (1, State::Running), "a run sent back to pending keeps its one queue row");
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_run_is_one_queue_row_that_ends_with_it() {
+    let r = rig("rows", 50_000, Mode::DoneAfter(3));
+    r.start();
+    let done = r.run();
+    let cancelled = r.run();
+    until(30, "first row running", || r.q.of(queue::RUN_HOLDER).first().is_some_and(|j| j.state == State::Running)).await;
+    // the row stands for the run: the lab's harness, the app it came from, tool + subject; it claims nothing
+    let row = r.q.of(queue::RUN_HOLDER)[0].clone();
+    let meta = row.meta.clone().unwrap();
+    assert_eq!((meta["harness"].as_str(), meta["origin"].as_str(), meta["title"].as_str()), (Some("lab"), Some("app-a"), Some("Cutout · Thing 7")));
+    assert_eq!((row.name.as_str(), row.steps.len()), (format!("lab · run {done}").as_str(), 1));
+    assert!(row.steps[0].lanes.is_empty() && row.steps[0].devices.is_empty(), "the residency lease holds the GPU, not the row");
+    until(30, "done", || r.status(done) == RunStatus::Done).await;
+    until(30, "second row running", || r.q.of(queue::RUN_HOLDER).len() == 2).await;
+    r.d.cancel(cancelled).await.unwrap();
+    until(30, "rows ended", || r.q.of(queue::RUN_HOLDER).iter().all(|j| j.state.is_terminal())).await;
+    let states: Vec<State> = r.q.of(queue::RUN_HOLDER).iter().map(|j| j.state).collect();
+    assert_eq!(states, [State::Done, State::Cancelled]);
+
+    // an error ends its row as failed, with the run's error code as the reason
+    let r = rig("rows-oom", 50_000, Mode::Hang);
+    let id = resident_hanging_run(&r).await;
+    *r.host.result.lock().unwrap() = "oom-kill".into();
+    r.host.active.lock().unwrap().clear();
+    *r.fake.mode.lock().unwrap() = Mode::Gone;
+    until(10, "error", || r.status(id) == RunStatus::Error).await;
+    until(10, "row failed", || r.q.of(queue::RUN_HOLDER).first().is_some_and(|j| j.state == State::Failed)).await;
+    assert_eq!(r.q.of(queue::RUN_HOLDER)[0].reason.as_deref(), Some("engine_oom_capped"));
 }
 
 #[tokio::test(start_paused = true)]
