@@ -1058,7 +1058,7 @@ impl Daemon {
             return Err(Refusal::bad(err::op_invalid(&req.op), "unknown op"));
         }
         if let Some(b) = &req.r#box
-            && (b.iter().any(|&v| v > 1000) || b[2] <= b[0] || b[3] <= b[1])
+            && (b[2] <= b[0] || b[3] <= b[1])
         {
             return Err(Refusal::bad(err::bare("bbox_invalid"), "bad box"));
         }

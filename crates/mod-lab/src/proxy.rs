@@ -199,7 +199,7 @@ struct TransformIn {
     #[serde(flatten)]
     src: SourcesIn,
     op: String,
-    r#box: Option<[u16; 4]>,
+    r#box: Option<[i32; 4]>,
 }
 
 async fn transform(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, Json(b): Json<TransformIn>) -> R<Json<Created>> {
