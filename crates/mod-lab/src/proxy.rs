@@ -199,10 +199,11 @@ struct TransformIn {
     #[serde(flatten)]
     src: SourcesIn,
     op: String,
+    r#box: Option<[u16; 4]>,
 }
 
 async fn transform(State(h): S, Extension(u): Extension<User>, Extension(inst): Inst, Json(b): Json<TransformIn>) -> R<Json<Created>> {
-    Ok(Json(runs::transform(&h.db, &h.data, &inst, Caller::user(&u.name), b.src.into_sources(), b.op).await?))
+    Ok(Json(runs::transform(&h.db, &h.data, &inst, Caller::user(&u.name), b.src.into_sources(), b.op, b.r#box).await?))
 }
 
 async fn cancel(Extension(inst): Inst, AxPath(id): AxPath<i64>) -> R<Json<Value>> {

@@ -1051,10 +1051,16 @@ impl Daemon {
         Engines { engines, tools }
     }
 
-    /// Local flips, stored as done runs at once (tool `flip`); work with the engine stopped.
+    /// Local transforms, stored as done runs at once (tool `flip`, or `crop` for `crop_square`); work with the
+    /// engine stopped.
     pub fn transform(&self, req: &TransformReq) -> Result<Created, Refusal> {
         if !prep::OPS.contains(&req.op.as_str()) {
             return Err(Refusal::bad(err::op_invalid(&req.op), "unknown op"));
+        }
+        if let Some(b) = &req.r#box
+            && (b.iter().any(|&v| v > 1000) || b[2] <= b[0] || b[3] <= b[1])
+        {
+            return Err(Refusal::bad(err::bare("bbox_invalid"), "bad box"));
         }
         // (input path, image position, source sha)
         let mut sources: Vec<(PathBuf, i64, String, Option<i64>)> = Vec::new();
@@ -1083,7 +1089,7 @@ impl Daemon {
         // render every picture before the first row exists
         let made: Vec<Vec<u8>> = sources
             .iter()
-            .map(|(p, ..)| std::fs::read(p).map_err(anyhow::Error::from).and_then(|b| prep::flip(&b, &req.op)))
+            .map(|(p, ..)| std::fs::read(p).map_err(anyhow::Error::from).and_then(|b| prep::transform(&b, &req.op, req.r#box.as_ref())))
             .collect::<anyhow::Result<_>>()
             .map_err(|e| Refusal::bad(err::engine_failed(&format!("{e:#}")), "unreadable picture"))?;
         let group = (sources.len() > 1).then(intake::new_group);
@@ -1095,11 +1101,11 @@ impl Daemon {
                 subject: req.subject.clone(),
                 image_pos: *pos,
                 source_sha: sha.clone(),
-                tool: "flip".into(),
+                tool: if req.op == "crop_square" { "crop" } else { "flip" }.into(),
                 engine: "local".into(),
                 recipe: "local".into(),
                 recipe_version: "1".into(),
-                params: json!({ "op": req.op, "image": pos, "from_run": from, "group": group }),
+                params: json!({ "op": req.op, "image": pos, "from_run": from, "group": group, "box": req.r#box }),
                 status: RunStatus::Done,
                 phase: None,
                 group: group.clone(),
