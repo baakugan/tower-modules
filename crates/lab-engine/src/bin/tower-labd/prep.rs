@@ -1,5 +1,6 @@
 //! Engine-independent picture work: the Nachbessern crop and paste-back, flattening on white, upright decoding and
-//! flips. Every engine gets the same prepared input and every result gets the same post step.
+//! the local transforms (flips, square crop). Every engine gets the same prepared input and every result gets the
+//! same post step.
 
 use crate::recipe::Box4;
 use anyhow::{Result, anyhow, bail};
@@ -87,15 +88,32 @@ pub fn decode_upright(bytes: &[u8]) -> Result<image::DynamicImage> {
     Ok(img)
 }
 
-pub const OPS: &[&str] = &["flip_h", "flip_v"];
+pub const OPS: &[&str] = &["flip_h", "flip_v", "crop_square"];
 
-/// Mirror a picture left↔right (`flip_h`) or top↔bottom (`flip_v`); PNG keeps a Freisteller's alpha.
-pub fn flip(bytes: &[u8], op: &str) -> Result<Vec<u8>> {
+/// A local transform as PNG (a Freisteller's alpha stays): mirror left↔right (`flip_h`) or top↔bottom (`flip_v`),
+/// or `crop_square` — the largest square inside box `b` (0–1000), centred in it; no box = the largest centred square.
+pub fn transform(bytes: &[u8], op: &str, b: Option<&Box4>) -> Result<Vec<u8>> {
     let img = decode_upright(bytes)?;
-    let out = if op == "flip_h" { img.fliph() } else { img.flipv() };
+    let out = match op {
+        "flip_h" => img.fliph(),
+        "flip_v" => img.flipv(),
+        "crop_square" => {
+            let (x, y, s) = square(img.width(), img.height(), b)?;
+            img.crop_imm(x, y, s, s)
+        }
+        _ => bail!("unknown op {op}"),
+    };
     let mut png = std::io::Cursor::new(Vec::new());
     out.write_to(&mut png, image::ImageFormat::Png)?;
     Ok(png.into_inner())
+}
+
+/// The square `(x, y, side)` in pixels of a `w`×`h` picture: the largest one inside box `b`, centred in it.
+fn square(w: u32, h: u32, b: Option<&Box4>) -> Result<(u32, u32, u32)> {
+    let [t, l, bo, r] = b.map_or([0, 0, h, w], |b| [px(b[0], h), px(b[1], w), px(b[2], h), px(b[3], w)]);
+    let s = bo.saturating_sub(t).min(r.saturating_sub(l));
+    anyhow::ensure!(s > 0, "the region is empty");
+    Ok((l + (r - l - s) / 2, t + (bo - t - s) / 2, s))
 }
 
 #[cfg(test)]
@@ -130,8 +148,21 @@ mod tests {
         assert_eq!(out.get_pixel(50, 25).0, [200, 200, 200], "the box centre is the render");
         let crop = fix_input(&base, &[0, 0, 500, 500]).unwrap();
         assert_eq!(image::load_from_memory(&crop).unwrap().dimensions(), (50, 25));
-        let flipped = image::load_from_memory(&flip(&render, "flip_v").unwrap()).unwrap();
+        let flipped = image::load_from_memory(&transform(&render, "flip_v", None).unwrap()).unwrap();
         assert_eq!(flipped.dimensions(), (100, 50));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crop_square_is_the_largest_square_in_the_box_centred() {
+        assert_eq!(square(200, 100, None).unwrap(), (50, 0, 100), "no box: the centred square");
+        // a box a hair off square (the page rounds to the 0–1000 grid) → the square on its short side, centred
+        assert_eq!(square(4000, 3000, Some(&[100, 200, 900, 802])).unwrap(), (804, 300, 2400));
+        assert!(square(100, 100, Some(&[0, 0, 4, 1000])).is_err(), "a box under one pixel high is empty");
+        let mut img = image::RgbImage::from_pixel(300, 200, image::Rgb([255, 255, 255]));
+        img.put_pixel(150, 100, image::Rgb([255, 0, 0]));
+        let out = image::load_from_memory(&transform(&png(&img).unwrap(), "crop_square", Some(&[250, 250, 750, 750])).unwrap()).unwrap().to_rgb8();
+        assert_eq!(out.dimensions(), (100, 100));
+        assert_eq!(out.get_pixel(50, 50).0, [255, 0, 0], "the picture's centre stays the square's centre");
     }
 }

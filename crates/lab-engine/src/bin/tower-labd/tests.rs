@@ -1119,12 +1119,24 @@ async fn echo_end_to_end_over_http() {
     let listed = c.list(&lab_engine::wire::RunQuery { app: Some("app-a".into()), entity: Some("things".into()), row: Some(7), since: Some("2000-01-01 00:00:00".into()), ..Default::default() }).await.unwrap();
     assert_eq!(listed.runs.iter().map(|r| r.id).collect::<Vec<_>>(), [id]);
 
-    let flipped = c.transform(&lab_engine::wire::TransformReq { app: "app-a".into(), actor: "t".into(), subject: req.subject.clone(), op: "flip_h".into(), images: vec![], run_id: Some(id) }).await.unwrap();
+    let tr = |op: &str, b: Option<[u16; 4]>| lab_engine::wire::TransformReq { app: "app-a".into(), actor: "t".into(), subject: req.subject.clone(), op: op.into(), images: vec![], run_id: Some(id), r#box: b };
+    let flipped = c.transform(&tr("flip_h", None)).await.unwrap();
     let f = c.get(flipped.run_ids[0]).await.unwrap();
     assert_eq!((f.status, f.tool.as_str(), f.from_run), (RunStatus::Done, "flip", Some(id)));
     let fo = image::load_from_memory(&c.out(f.id, None).await.unwrap().1).unwrap().to_rgb8();
     let so = image::load_from_memory(&bytes).unwrap().to_rgb8();
     assert_eq!(fo.get_pixel(0, 0), so.get_pixel(2, 0));
+
+    let cropped = c.transform(&tr("crop_square", None)).await.unwrap();
+    let cr = c.get(cropped.run_ids[0]).await.unwrap();
+    assert_eq!((cr.status, cr.tool.as_str(), cr.from_run), (RunStatus::Done, "crop", Some(id)));
+    let co = image::load_from_memory(&c.out(cr.id, None).await.unwrap().1).unwrap();
+    let side = so.width().min(so.height());
+    assert_eq!((co.width(), co.height()), (side, side), "the largest centred square");
+    match c.transform(&tr("crop_square", Some([500, 0, 500, 1000]))).await.unwrap_err() {
+        ClientError::Api(e) => assert_eq!(e.error.code, "bbox_invalid"),
+        other => panic!("{other:?}"),
+    }
 
     assert_eq!(c.cancel(id).await.unwrap(), RunStatus::Done, "a finished run stays finished");
     c.delete(id).await.unwrap();

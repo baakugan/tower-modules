@@ -109,8 +109,9 @@ pub async fn create(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, r
     lab.create(&run).await.map_err(lab_err)
 }
 
-/// A flip (`flip_h` | `flip_v`) at labd, done at once without the engine; `src.from_run` = mirror that run's output.
-pub async fn transform(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, src: Sources, op: String) -> Result<Created> {
+/// A local transform at labd (`flip_h` | `flip_v` | `crop_square` inside `bx`), done at once without the engine;
+/// `src.from_run` = transform that run's output.
+pub async fn transform(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, src: Sources, op: String, bx: Option<[u16; 4]>) -> Result<Created> {
     let lab = inst.client();
     let from_subject = match src.from_run {
         Some(id) => own_run(&lab, inst.app, id).await?.subject,
@@ -118,7 +119,7 @@ pub async fn transform(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>
     };
     let (subject, images) = sources(db, who, &src, from_subject)?;
     ensure_files(&lab, data, &images).await?;
-    let req = TransformReq { app: inst.app.to_string(), actor: who.actor.to_string(), subject, op, images, run_id: src.from_run };
+    let req = TransformReq { app: inst.app.to_string(), actor: who.actor.to_string(), subject, op, images, run_id: src.from_run, r#box: bx };
     lab.transform(&req).await.map_err(lab_err)
 }
 

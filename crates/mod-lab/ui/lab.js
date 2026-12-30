@@ -76,6 +76,7 @@
     active: new Set(),   // own run ids last seen pending/running
     unseen: 0, unseenBad: false,
     selected: null, peek: null, excluded: new Set(), box: null, boxKey: null,
+    crop: null,          // square crop mode: {key, x, y, s} in natural pixels of the shown picture (s null until it loads)
     status: null, posting: false, busy: false, timer: 0, saveT: 0, saveFailed: false,
   };
   const keyOf = it => it ? (it.k === 'row' ? 'r:' + it.entity + ':' + it.row : 'u:' + it.sha) : null;
@@ -245,7 +246,10 @@
     D.stageView = h('div', { class: 'lab-stageview' });
     D.info = h('div', { class: 'lab-info' });
     D.boxEl = h('div', { class: 'lab-box' });
-    if (window.ResizeObserver) new ResizeObserver(() => placeBox()).observe(D.stageView);
+    D.cropEl = h('div', { class: 'lab-crop' }, ...['nw', 'ne', 'sw', 'se'].map(c => h('div', { class: 'lab-crop-h ' + c, 'data-c': c })));
+    D.cropEl.addEventListener('pointerdown', cropDrag);
+    D.cropSize = h('span', { class: 'lab-hint' });
+    if (window.ResizeObserver) new ResizeObserver(() => { placeBox(); placeCrop(); }).observe(D.stageView);
     D.main = h('div', { class: 'lab-main' }, D.stageBar, D.stageView, D.info);
 
     // history
@@ -515,22 +519,94 @@
     });
   }
   const clearBoxBtn = () => { const b = h('button', { class: 'btn sm', type: 'button' }, T('box_clear')); b.onclick = () => { L.box = null; paintStage(); }; return b; };
-  function mirrorBtns() {
-    const mk = (op, label, title) => { const b = h('button', { class: 'btn sm', type: 'button', title }, label); b.onclick = () => mirror(op); return b; };
-    return [h('span', { class: 'lab-sp' }), mk('flip_h', T('flip_h'), T('flip_h_title')), mk('flip_v', T('flip_v'), T('flip_v_title'))];
+  /** Flip buttons, plus the square crop on one picture (`key` = its stage key; none on a multi-picture selection). */
+  function mirrorBtns(key) {
+    const mk = (label, title, fn) => { const b = h('button', { class: 'btn sm', type: 'button', title }, label); b.onclick = fn; return b; };
+    const btns = [h('span', { class: 'lab-sp' }), mk(T('flip_h'), T('flip_h_title'), () => mirror('flip_h')), mk(T('flip_v'), T('flip_v_title'), () => mirror('flip_v'))];
+    if (key) btns.push(mk(T('crop_square'), T('crop_square_title'), () => { L.crop = { key, x: 0, y: 0, s: null }; L.box = null; paintStage(); }));
+    return btns;
   }
+
+  // square crop: a frame on the picture, moved by dragging it and resized from a corner, always square in pixels
+  let cropImg = null;
+  function placeCrop() {
+    const img = cropImg, c = L.crop;
+    if (!c || !img || !img.isConnected || !img.naturalWidth) { D.cropEl.remove(); return; }
+    const nw = img.naturalWidth, nh = img.naturalHeight;
+    if (c.s == null) { c.s = Math.min(nw, nh); c.x = Math.round((nw - c.s) / 2); c.y = Math.round((nh - c.s) / 2); }
+    const r = img.getBoundingClientRect(), p = D.stageView.getBoundingClientRect(), k = r.width / nw;
+    Object.assign(D.cropEl.style, { left: (r.left - p.left + c.x * k) + 'px', top: (r.top - p.top + c.y * k) + 'px', width: c.s * k + 'px', height: c.s * k + 'px' });
+    // the side labd will cut: the box travels on the 0–1000 grid, labd takes the short side of it in pixels
+    const b = cropBox(), px = (v, n) => Math.round(v / 1000 * n), side = Math.min(px(b[2], nh) - px(b[0], nh), px(b[3], nw) - px(b[1], nw));
+    D.cropSize.textContent = side + ' × ' + side + ' px';
+    if (!D.cropEl.isConnected) D.stageView.appendChild(D.cropEl);
+  }
+  /** The frame as labd's box: `[top, left, bottom, right]` on 0–1000 of the shown picture. */
+  function cropBox() {
+    const c = L.crop, nw = cropImg.naturalWidth, nh = cropImg.naturalHeight, g = (v, n) => Math.round(v / n * 1000);
+    return [g(c.y, nh), g(c.x, nw), g(c.y + c.s, nh), g(c.x + c.s, nw)];
+  }
+  function cropDrag(e) {
+    const c = L.crop, img = cropImg;
+    if (e.button !== 0 || !c || c.s == null || !img) return;
+    e.preventDefault();
+    const nw = img.naturalWidth, nh = img.naturalHeight, k = img.getBoundingClientRect().width / nw;
+    const corner = e.target.dataset.c, x0 = c.x, y0 = c.y, s0 = c.s, px0 = e.clientX, py0 = e.clientY;
+    const clamp = (v, a, z) => Math.min(z, Math.max(a, v));
+    // a corner drag keeps the opposite corner where it is
+    const ex = corner && corner[1] === 'e' ? 1 : -1, sy = corner && corner[0] === 's' ? 1 : -1;
+    const ax = ex > 0 ? x0 : x0 + s0, ay = sy > 0 ? y0 : y0 + s0;
+    const move = ev => {
+      const dx = (ev.clientX - px0) / k, dy = (ev.clientY - py0) / k;
+      if (!corner) { c.x = Math.round(clamp(x0 + dx, 0, nw - s0)); c.y = Math.round(clamp(y0 + dy, 0, nh - s0)); }
+      else {
+        const room = Math.min(ex > 0 ? nw - ax : ax, sy > 0 ? nh - ay : ay);
+        c.s = Math.round(clamp(Math.max(s0 + ex * dx, s0 + sy * dy), Math.min(64, room), room));
+        c.x = ex > 0 ? ax : ax - c.s; c.y = sy > 0 ? ay : ay - c.s;
+      }
+      placeCrop();
+    };
+    const up = () => { D.cropEl.removeEventListener('pointermove', move); D.cropEl.removeEventListener('pointerup', up); };
+    D.cropEl.setPointerCapture(e.pointerId);
+    D.cropEl.addEventListener('pointermove', move); D.cropEl.addEventListener('pointerup', up);
+  }
+  /** Crop mode's bar and frame on `img`; true when crop mode is on for `key`. */
+  function cropStage(img, key) {
+    if (!L.crop) return false;
+    if (L.crop.key !== key) { L.crop = null; return false; }
+    cropImg = img;
+    img.draggable = false;
+    img.addEventListener('load', placeCrop);
+    const cancel = h('button', { class: 'btn sm', type: 'button' }, t('cancel'));
+    cancel.onclick = () => { L.crop = null; paintStage(); };
+    const go = h('button', { class: 'btn sm primary', type: 'button' }, T('crop_apply'));
+    go.onclick = cropApply;
+    D.stageBar.append(h('span', { class: 'lab-hint' }, T('crop_hint')), D.cropSize, h('span', { class: 'lab-sp' }), cancel, go);
+    return true;
+  }
+  async function cropApply() {
+    if (!L.crop || L.crop.s == null || !cropImg) return;
+    await mirror('crop_square', cropBox());
+  }
+
   function paintStage() {
     if (!L.built) return;
-    D.stageBar.textContent = ''; D.stageView.textContent = ''; boxImg = null;
+    D.stageBar.textContent = ''; D.stageView.textContent = ''; boxImg = null; cropImg = null;
     const run = shownRun(), c = cur(), s = curSubj();
     L.painted = run ? run.id : null;
     if (L.box && L.boxKey !== (run ? 'r' + run.id : srcKey())) L.box = null;
     if (run) {
       const img = h('img', { class: 'lab-stage-img on-white', src: outUrl(run), alt: '' });
+      if (own(run) && cropStage(img, 'r' + run.id)) {
+        D.stageView.appendChild(img);
+        placeCrop();
+        paintInfo('run=' + run.id);
+        return;
+      }
       if (own(run)) {
         D.stageBar.appendChild(h('span', { class: 'lab-hint' }, T(L.box ? 'fix_box_set' : 'fix_box_draw')));
         if (L.box) D.stageBar.appendChild(clearBoxBtn());
-        mirrorBtns().forEach(b => D.stageBar.appendChild(b));
+        mirrorBtns('r' + run.id).forEach(b => D.stageBar.appendChild(b));
         if (run.subject) D.stageBar.appendChild(replaceBtn(run));
       } else D.stageBar.appendChild(h('span', { class: 'lab-hint' }, T('readonly_hint', { app: run.app })));
       D.stageView.appendChild(img);
@@ -539,6 +615,7 @@
       return;
     }
     if (s && L.ws.multi.length > 1) {
+      L.crop = null;
       mirrorBtns().forEach(b => D.stageBar.appendChild(b));
       D.stageView.appendChild(h('div', { class: 'lab-multigrid' }, ...L.ws.multi.map(i => s.images[i]).filter(Boolean).map(im =>
         h('img', { src: '/f/' + im.sha + '.' + im.ext + '?w=480', alt: '', title: T('image_n', { n: im.pos + 1 }) }))));
@@ -550,13 +627,19 @@
     else if (s) im = s.images[L.ws.img] || null;
     if (!im) { D.stageView.appendChild(h('div', { class: 'lab-stage-empty' }, T(c ? 'no_image_chosen' : 'stage_empty'))); paintInfo(null); return; }
     if (im.model) { D.stageView.appendChild(h('div', { class: 'lab-stage-empty' }, T('model_stage', { name: c.name || '' }))); paintInfo('sha=' + im.sha); return; }
+    const img = h('img', { class: 'lab-stage-img on-white', src: '/f/' + im.sha + '.' + im.ext, alt: '' });
+    if (cropStage(img, srcKey())) {
+      D.stageView.appendChild(img);
+      placeCrop();
+      paintInfo('sha=' + encodeURIComponent(im.sha));
+      return;
+    }
     const boxTool = L.ws.tool !== 'freisteller' && (toolInfo(L.ws.tool) || {}).input !== 'model3d';
     if (boxTool) {
       D.stageBar.appendChild(h('span', { class: 'lab-hint' }, T(L.box ? 'box_set' : 'box_hint')));
       if (L.box) D.stageBar.appendChild(clearBoxBtn());
     }
-    mirrorBtns().forEach(b => D.stageBar.appendChild(b));
-    const img = h('img', { class: 'lab-stage-img on-white', src: '/f/' + im.sha + '.' + im.ext, alt: '' });
+    mirrorBtns(srcKey()).forEach(b => D.stageBar.appendChild(b));
     D.stageView.appendChild(img);
     if (boxTool) { armBox(img, srcKey()); placeBox(); }
     paintInfo('sha=' + encodeURIComponent(im.sha));
@@ -586,16 +669,18 @@
     if (!s || !s.images.length) { warn(T('subject_no_images')); return null; }
     return { subject: { entity: c.entity, row: c.row }, images: L.ws.multi.length > 1 ? L.ws.multi.slice() : [L.ws.img] };
   }
-  async function mirror(op) {
+  /** A local transform at labd (flip_h | flip_v | crop_square inside `box`) of the shown result or the selection. */
+  async function mirror(op, box) {
     const run = shownRun();
     let body;
-    if (run) body = { run_id: run.id, op };
-    else { const src = sourcesBody(); if (!src) return; body = Object.assign(src, { op }); }
+    if (run) body = { run_id: run.id, op, box };
+    else { const src = sourcesBody(); if (!src) return; body = Object.assign(src, { op, box }); }
     try {
       const d = await lj('/transform', { body });
+      L.crop = null;
       L.selected = d.run_ids[0];
       await refresh();
-      toast(T(d.run_ids.length === 1 ? 'mirrored' : 'mirrored_n', { n: d.run_ids.length }));
+      toast(op === 'crop_square' ? T('cropped') : T(d.run_ids.length === 1 ? 'mirrored' : 'mirrored_n', { n: d.run_ids.length }));
     } catch (e) { fail(e); }
   }
   const say = (msg, kind) => { D.goMsg.textContent = msg; D.goMsg.className = 'lab-gomsg' + (kind ? ' ' + kind : ''); };
@@ -725,6 +810,7 @@
   // ── history ──────────────────────────────────────────────────────────────────────────────────
   function runLabel(r) {
     if (r.tool === 'flip') return T('flipped') + ' ' + (r.params && r.params.op === 'flip_v' ? T('flip_v_short') : T('flip_h_short'));
+    if (r.tool === 'crop') return T('cropped');
     const tl = toolInfo(r.tool);
     let s = tl ? t(tl.label_key) : t('lab.tool.' + r.tool);
     if (r.from_run) s += ' · ' + T('fix_of', { id: r.from_run });

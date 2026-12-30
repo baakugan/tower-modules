@@ -319,8 +319,9 @@ pub struct Health {
     pub version: String,
 }
 
-/// A local transform without the engine (flip_h | flip_v). `run_id` = mirror that run's output;
-/// >1 image = one group.
+/// A local transform without the engine (flip_h | flip_v | crop_square). `run_id` = transform that run's output;
+/// >1 image = one group. `box` (crop_square only): `[top, left, bottom, right]` on 0–1000 — the largest square
+/// inside it, centred; none = the largest centred square.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TransformReq {
     pub app: String,
@@ -332,6 +333,8 @@ pub struct TransformReq {
     pub images: Vec<SourceImage>,
     #[serde(default)]
     pub run_id: Option<i64>,
+    #[serde(default)]
+    pub r#box: Option<[u16; 4]>,
 }
 
 /// One legacy run of an app's old lab table. Output bytes are PUT to `/files/{sha}` first.
