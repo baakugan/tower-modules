@@ -171,7 +171,9 @@
 .fv-ftable .fv-col-m { color: var(--muted); font-size: var(--fs-xs); }
 
 @media (max-width: 760px) {
-  .fv { flex-direction: column; height: auto; }
+  /* Fill the pane: #view clips (overflow: hidden), so an auto height cut the editor off at the
+     bottom with no way to scroll. The tree keeps its 40vh cap; each pane scrolls on its own. */
+  .fv { flex-direction: column; height: 100%; min-height: 0; }
   .fv-tree { width: auto; max-width: none; resize: none; max-height: 40vh; border-right: none; border-bottom: 1px solid var(--line); }
   .fv-body { padding: var(--s12); }
   .fv-body.fv-folderbody { padding: var(--s8) 0 var(--s32); }
