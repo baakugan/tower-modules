@@ -90,17 +90,18 @@ pub fn decode_upright(bytes: &[u8]) -> Result<image::DynamicImage> {
 
 pub const OPS: &[&str] = &["flip_h", "flip_v", "crop_square"];
 
+/// The largest side a `crop_square` that leaves the picture may have: twice the picture's long side, at most this.
+pub const PAD_MAX_PX: i64 = 12_000;
+
 /// A local transform as PNG (a Freisteller's alpha stays): mirror left↔right (`flip_h`) or top↔bottom (`flip_v`),
-/// or `crop_square` — the largest square inside box `b` (0–1000), centred in it; no box = the largest centred square.
-pub fn transform(bytes: &[u8], op: &str, b: Option<&Box4>) -> Result<Vec<u8>> {
+/// or `crop_square` — the largest square inside box `b`, centred in it; no box = the largest centred square.
+/// `b` is `[top, left, bottom, right]` on the picture's 0–1000 grid and may reach past it (< 0, > 1000).
+pub fn transform(bytes: &[u8], op: &str, b: Option<&[i32; 4]>) -> Result<Vec<u8>> {
     let img = decode_upright(bytes)?;
     let out = match op {
         "flip_h" => img.fliph(),
         "flip_v" => img.flipv(),
-        "crop_square" => {
-            let (x, y, s) = square(img.width(), img.height(), b)?;
-            img.crop_imm(x, y, s, s)
-        }
+        "crop_square" => square_cut(&img, b)?,
         _ => bail!("unknown op {op}"),
     };
     let mut png = std::io::Cursor::new(Vec::new());
@@ -108,12 +109,45 @@ pub fn transform(bytes: &[u8], op: &str, b: Option<&Box4>) -> Result<Vec<u8>> {
     Ok(png.into_inner())
 }
 
-/// The square `(x, y, side)` in pixels of a `w`×`h` picture: the largest one inside box `b`, centred in it.
-fn square(w: u32, h: u32, b: Option<&Box4>) -> Result<(u32, u32, u32)> {
+/// `crop_square`: inside the picture a plain crop; past its edge the canvas is padded — white, or transparent on a
+/// picture with alpha (a Freisteller) — for a later Bearbeiten run to fill.
+fn square_cut(img: &image::DynamicImage, b: Option<&[i32; 4]>) -> Result<image::DynamicImage> {
+    use image::imageops::replace;
+    let (x, y, s) = square(img.width(), img.height(), b)?;
+    if x >= 0 && y >= 0 && x + s as i64 <= img.width() as i64 && y + s as i64 <= img.height() as i64 {
+        return Ok(img.crop_imm(x as u32, y as u32, s, s));
+    }
+    Ok(if img.color().has_alpha() {
+        let mut c = image::RgbaImage::new(s, s);
+        match img.as_rgba8() {
+            Some(src) => replace(&mut c, src, -x, -y),
+            None => replace(&mut c, &img.to_rgba8(), -x, -y),
+        }
+        c.into()
+    } else {
+        let mut c = image::RgbImage::from_pixel(s, s, image::Rgb([255, 255, 255]));
+        match img.as_rgb8() {
+            Some(src) => replace(&mut c, src, -x, -y),
+            None => replace(&mut c, &img.to_rgb8(), -x, -y),
+        }
+        c.into()
+    })
+}
+
+/// The square `(x, y, side)` in pixels of a `w`×`h` picture: the largest one inside box `b`, centred in it. One that
+/// leaves the picture must still overlap it and stay within [`PAD_MAX_PX`] / twice the long side.
+fn square(w: u32, h: u32, b: Option<&[i32; 4]>) -> Result<(i64, i64, u32)> {
+    let (w, h) = (w as i64, h as i64);
+    let px = |v: i32, n: i64| (v as f64 / 1000.0 * n as f64).round() as i64;
     let [t, l, bo, r] = b.map_or([0, 0, h, w], |b| [px(b[0], h), px(b[1], w), px(b[2], h), px(b[3], w)]);
-    let s = bo.saturating_sub(t).min(r.saturating_sub(l));
+    let s = (bo - t).min(r - l);
     anyhow::ensure!(s > 0, "the region is empty");
-    Ok((l + (r - l - s) / 2, t + (bo - t - s) / 2, s))
+    let (x, y) = (l + (r - l - s) / 2, t + (bo - t - s) / 2);
+    if x < 0 || y < 0 || x + s > w || y + s > h {
+        anyhow::ensure!(s <= (2 * w.max(h)).min(PAD_MAX_PX), "the square is larger than the padding limit");
+        anyhow::ensure!(x < w && y < h && x + s > 0 && y + s > 0, "the square misses the picture");
+    }
+    Ok((x, y, s as u32))
 }
 
 #[cfg(test)]
@@ -164,5 +198,32 @@ mod tests {
         let out = image::load_from_memory(&transform(&png(&img).unwrap(), "crop_square", Some(&[250, 250, 750, 750])).unwrap()).unwrap().to_rgb8();
         assert_eq!(out.dimensions(), (100, 100));
         assert_eq!(out.get_pixel(50, 50).0, [255, 0, 0], "the picture's centre stays the square's centre");
+    }
+
+    #[test]
+    fn crop_square_past_the_edge_pads_the_canvas() {
+        // 300×200 → the square holding the whole picture: 50 px padded above and below
+        let whole = [-250, 0, 1250, 1000];
+        assert_eq!(square(300, 200, Some(&whole)).unwrap(), (0, -50, 300));
+        let mut rgb = image::RgbImage::from_pixel(300, 200, image::Rgb([10, 20, 30]));
+        rgb.put_pixel(0, 0, image::Rgb([255, 0, 0]));
+        let out = image::load_from_memory(&transform(&png(&rgb).unwrap(), "crop_square", Some(&whole)).unwrap()).unwrap();
+        assert!(!out.color().has_alpha(), "an opaque picture pads opaque");
+        let out = out.to_rgb8();
+        assert_eq!(out.dimensions(), (300, 300));
+        assert_eq!((out.get_pixel(150, 10).0, out.get_pixel(150, 290).0), ([255, 255, 255], [255, 255, 255]), "padding is white");
+        assert_eq!(out.get_pixel(0, 50).0, [255, 0, 0], "the picture sits 50 px down, unscaled");
+        assert_eq!(out.get_pixel(299, 249).0, [10, 20, 30]);
+
+        // a Freisteller with alpha pads transparent
+        let rgba = image::RgbaImage::from_pixel(300, 200, image::Rgba([10, 20, 30, 255]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        rgba.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+        let out = image::load_from_memory(&transform(buf.get_ref(), "crop_square", Some(&whole)).unwrap()).unwrap().to_rgba8();
+        assert_eq!((out.get_pixel(150, 10).0[3], out.get_pixel(150, 100).0[3]), (0, 255));
+
+        // limits: at most twice the long side, and the square must still overlap the picture
+        assert!(square(300, 200, Some(&[-1000, -1000, 2100, 2100])).is_err(), "over twice the long side");
+        assert!(square(300, 200, Some(&[-1000, -1000, 0, 0])).is_err(), "misses the picture");
     }
 }

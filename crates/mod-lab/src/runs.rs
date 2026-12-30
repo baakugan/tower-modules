@@ -111,7 +111,7 @@ pub async fn create(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, r
 
 /// A local transform at labd (`flip_h` | `flip_v` | `crop_square` inside `bx`), done at once without the engine;
 /// `src.from_run` = transform that run's output.
-pub async fn transform(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, src: Sources, op: String, bx: Option<[u16; 4]>) -> Result<Created> {
+pub async fn transform(db: &Db, data: &Path, inst: &LabInstance, who: Caller<'_>, src: Sources, op: String, bx: Option<[i32; 4]>) -> Result<Created> {
     let lab = inst.client();
     let from_subject = match src.from_run {
         Some(id) => own_run(&lab, inst.app, id).await?.subject,

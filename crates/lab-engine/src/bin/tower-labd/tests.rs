@@ -1119,7 +1119,7 @@ async fn echo_end_to_end_over_http() {
     let listed = c.list(&lab_engine::wire::RunQuery { app: Some("app-a".into()), entity: Some("things".into()), row: Some(7), since: Some("2000-01-01 00:00:00".into()), ..Default::default() }).await.unwrap();
     assert_eq!(listed.runs.iter().map(|r| r.id).collect::<Vec<_>>(), [id]);
 
-    let tr = |op: &str, b: Option<[u16; 4]>| lab_engine::wire::TransformReq { app: "app-a".into(), actor: "t".into(), subject: req.subject.clone(), op: op.into(), images: vec![], run_id: Some(id), r#box: b };
+    let tr = |op: &str, b: Option<[i32; 4]>| lab_engine::wire::TransformReq { app: "app-a".into(), actor: "t".into(), subject: req.subject.clone(), op: op.into(), images: vec![], run_id: Some(id), r#box: b };
     let flipped = c.transform(&tr("flip_h", None)).await.unwrap();
     let f = c.get(flipped.run_ids[0]).await.unwrap();
     assert_eq!((f.status, f.tool.as_str(), f.from_run), (RunStatus::Done, "flip", Some(id)));

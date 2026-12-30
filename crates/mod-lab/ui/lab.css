@@ -71,8 +71,11 @@
 .lab-stage-img.boxable { cursor: crosshair; touch-action: none; user-select: none; }
 .lab-box { position: absolute; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
   pointer-events: none; border-radius: var(--radius); }
-/* square crop: the frame darkens everything around it (clipped to the stage) */
+/* square crop: the frame darkens everything around it (clipped to the stage); placed by lab.js, the picture too —
+   the frame may reach past it, and the paper under the picture shows the canvas labd pads */
 .lab-stageview:has(> .lab-crop) { overflow: hidden; }
+.lab-stage-img.cropping { position: absolute; max-width: none; max-height: none; }
+.lab-crop-bg { position: absolute; background: var(--paper); }
 .lab-crop { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 100vmax var(--backdrop);
   cursor: move; touch-action: none; user-select: none; border-radius: var(--radius); }
 .lab-crop-h { position: absolute; width: 12px; height: 12px; background: var(--accent); border-radius: var(--radius); }

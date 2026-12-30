@@ -248,6 +248,7 @@
     D.boxEl = h('div', { class: 'lab-box' });
     D.cropEl = h('div', { class: 'lab-crop' }, ...['nw', 'ne', 'sw', 'se'].map(c => h('div', { class: 'lab-crop-h ' + c, 'data-c': c })));
     D.cropEl.addEventListener('pointerdown', cropDrag);
+    D.cropBg = h('div', { class: 'lab-crop-bg' });
     D.cropSize = h('span', { class: 'lab-hint' });
     if (window.ResizeObserver) new ResizeObserver(() => { placeBox(); placeCrop(); }).observe(D.stageView);
     D.main = h('div', { class: 'lab-main' }, D.stageBar, D.stageView, D.info);
@@ -527,19 +528,44 @@
     return btns;
   }
 
-  // square crop: a frame on the picture, moved by dragging it and resized from a corner, always square in pixels
-  let cropImg = null;
+  // square crop: a frame on the picture, moved by dragging it and resized from a corner, always square in pixels.
+  // It may grow past the picture (labd pads the canvas, a later Bearbeiten run fills it): on an axis where the frame
+  // is smaller than the picture it stays inside, where it is larger the whole picture stays inside the frame.
+  let cropImg = null, cropFit = null, cropDragging = false;
+  const CROP_PAD_MAX = 12000;   // labd's PAD_MAX_PX
+  const cropMax = (nw, nh) => Math.min(2 * Math.max(nw, nh), CROP_PAD_MAX);
+  const cropPos = (v, s, n) => Math.min(Math.max(0, n - s), Math.max(Math.min(0, n - s), v));
   function placeCrop() {
     const img = cropImg, c = L.crop;
-    if (!c || !img || !img.isConnected || !img.naturalWidth) { D.cropEl.remove(); return; }
+    if (!c || !img || !img.isConnected || !img.naturalWidth) { D.cropEl.remove(); D.cropBg.remove(); return; }
     const nw = img.naturalWidth, nh = img.naturalHeight;
     if (c.s == null) { c.s = Math.min(nw, nh); c.x = Math.round((nw - c.s) / 2); c.y = Math.round((nh - c.s) / 2); }
-    const r = img.getBoundingClientRect(), p = D.stageView.getBoundingClientRect(), k = r.width / nw;
-    Object.assign(D.cropEl.style, { left: (r.left - p.left + c.x * k) + 'px', top: (r.top - p.top + c.y * k) + 'px', width: c.s * k + 'px', height: c.s * k + 'px' });
+    // fit picture ∪ frame into the stage, never above natural size; the scale holds still while a drag runs
+    if (!cropDragging || !cropFit) {
+      const v = D.stageView, cs = getComputedStyle(v);
+      const u = [Math.min(0, c.x), Math.min(0, c.y), Math.max(nw, c.x + c.s), Math.max(nh, c.y + c.s)];
+      const aw = v.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), ah = v.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      const k = Math.min(1, aw / (u[2] - u[0]), ah / (u[3] - u[1]));
+      cropFit = { k, ox: (v.clientWidth - (u[2] - u[0]) * k) / 2 - u[0] * k, oy: (v.clientHeight - (u[3] - u[1]) * k) / 2 - u[1] * k };
+    }
+    const { k, ox, oy } = cropFit, frame = { left: ox + c.x * k + 'px', top: oy + c.y * k + 'px', width: c.s * k + 'px', height: c.s * k + 'px' };
+    Object.assign(img.style, { left: ox + 'px', top: oy + 'px', width: nw * k + 'px', height: nh * k + 'px' });
+    Object.assign(D.cropEl.style, frame);
+    Object.assign(D.cropBg.style, frame);
     // the side labd will cut: the box travels on the 0–1000 grid, labd takes the short side of it in pixels
-    const b = cropBox(), px = (v, n) => Math.round(v / 1000 * n), side = Math.min(px(b[2], nh) - px(b[0], nh), px(b[3], nw) - px(b[1], nw));
+    const rnd = v => Math.sign(v) * Math.round(Math.abs(v));   // Rust's f64::round
+    const b = cropBox(), px = (v, n) => rnd(v / 1000 * n), side = Math.min(px(b[2], nh) - px(b[0], nh), px(b[3], nw) - px(b[1], nw));
     D.cropSize.textContent = side + ' × ' + side + ' px';
+    if (!D.cropBg.isConnected) D.stageView.insertBefore(D.cropBg, img);
     if (!D.cropEl.isConnected) D.stageView.appendChild(D.cropEl);
+  }
+  /** The frame on the smallest square holding the whole picture (padded on its short side). */
+  function cropWhole() {
+    const c = L.crop, img = cropImg;
+    if (!c || !img || !img.naturalWidth) return;
+    const nw = img.naturalWidth, nh = img.naturalHeight;
+    c.s = Math.min(Math.max(nw, nh), cropMax(nw, nh)); c.x = Math.round((nw - c.s) / 2); c.y = Math.round((nh - c.s) / 2);
+    placeCrop();
   }
   /** The frame as labd's box: `[top, left, bottom, right]` on 0–1000 of the shown picture. */
   function cropBox() {
@@ -550,23 +576,26 @@
     const c = L.crop, img = cropImg;
     if (e.button !== 0 || !c || c.s == null || !img) return;
     e.preventDefault();
-    const nw = img.naturalWidth, nh = img.naturalHeight, k = img.getBoundingClientRect().width / nw;
+    const nw = img.naturalWidth, nh = img.naturalHeight, k = cropFit.k;
     const corner = e.target.dataset.c, x0 = c.x, y0 = c.y, s0 = c.s, px0 = e.clientX, py0 = e.clientY;
-    const clamp = (v, a, z) => Math.min(z, Math.max(a, v));
-    // a corner drag keeps the opposite corner where it is
+    const lo = Math.min(64, nw, nh), hi = cropMax(nw, nh);
+    // a corner drag keeps the opposite corner where it is (as far as the position rule lets it)
     const ex = corner && corner[1] === 'e' ? 1 : -1, sy = corner && corner[0] === 's' ? 1 : -1;
     const ax = ex > 0 ? x0 : x0 + s0, ay = sy > 0 ? y0 : y0 + s0;
     const move = ev => {
       const dx = (ev.clientX - px0) / k, dy = (ev.clientY - py0) / k;
-      if (!corner) { c.x = Math.round(clamp(x0 + dx, 0, nw - s0)); c.y = Math.round(clamp(y0 + dy, 0, nh - s0)); }
+      if (!corner) { c.x = Math.round(cropPos(x0 + dx, s0, nw)); c.y = Math.round(cropPos(y0 + dy, s0, nh)); }
       else {
-        const room = Math.min(ex > 0 ? nw - ax : ax, sy > 0 ? nh - ay : ay);
-        c.s = Math.round(clamp(Math.max(s0 + ex * dx, s0 + sy * dy), Math.min(64, room), room));
-        c.x = ex > 0 ? ax : ax - c.s; c.y = sy > 0 ? ay : ay - c.s;
+        c.s = Math.round(Math.min(hi, Math.max(lo, s0 + ex * dx, s0 + sy * dy)));
+        c.x = Math.round(cropPos(ex > 0 ? ax : ax - c.s, c.s, nw)); c.y = Math.round(cropPos(sy > 0 ? ay : ay - c.s, c.s, nh));
       }
       placeCrop();
     };
-    const up = () => { D.cropEl.removeEventListener('pointermove', move); D.cropEl.removeEventListener('pointerup', up); };
+    const up = () => {
+      D.cropEl.removeEventListener('pointermove', move); D.cropEl.removeEventListener('pointerup', up);
+      cropDragging = false; placeCrop();   // refit the stage to the new frame
+    };
+    cropDragging = true;
     D.cropEl.setPointerCapture(e.pointerId);
     D.cropEl.addEventListener('pointermove', move); D.cropEl.addEventListener('pointerup', up);
   }
@@ -574,14 +603,17 @@
   function cropStage(img, key) {
     if (!L.crop) return false;
     if (L.crop.key !== key) { L.crop = null; return false; }
-    cropImg = img;
+    cropImg = img; cropFit = null;
     img.draggable = false;
+    img.classList.add('cropping');
     img.addEventListener('load', placeCrop);
+    const whole = h('button', { class: 'btn sm', type: 'button', title: T('crop_whole_title') }, T('crop_whole'));
+    whole.onclick = cropWhole;
     const cancel = h('button', { class: 'btn sm', type: 'button' }, t('cancel'));
     cancel.onclick = () => { L.crop = null; paintStage(); };
     const go = h('button', { class: 'btn sm primary', type: 'button' }, T('crop_apply'));
     go.onclick = cropApply;
-    D.stageBar.append(h('span', { class: 'lab-hint' }, T('crop_hint')), D.cropSize, h('span', { class: 'lab-sp' }), cancel, go);
+    D.stageBar.append(h('span', { class: 'lab-hint' }, T('crop_hint')), D.cropSize, h('span', { class: 'lab-sp' }), whole, cancel, go);
     return true;
   }
   async function cropApply() {

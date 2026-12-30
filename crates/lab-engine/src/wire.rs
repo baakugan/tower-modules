@@ -320,8 +320,9 @@ pub struct Health {
 }
 
 /// A local transform without the engine (flip_h | flip_v | crop_square). `run_id` = transform that run's output;
-/// >1 image = one group. `box` (crop_square only): `[top, left, bottom, right]` on 0–1000 — the largest square
-/// inside it, centred; none = the largest centred square.
+/// several images = one group. `box` (crop_square only): `[top, left, bottom, right]` on the picture's 0–1000
+/// grid — the largest square inside it, centred; it may reach past the picture (below 0, above 1000), which pads
+/// the canvas. None = the largest centred square.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TransformReq {
     pub app: String,
@@ -334,7 +335,7 @@ pub struct TransformReq {
     #[serde(default)]
     pub run_id: Option<i64>,
     #[serde(default)]
-    pub r#box: Option<[u16; 4]>,
+    pub r#box: Option<[i32; 4]>,
 }
 
 /// One legacy run of an app's old lab table. Output bytes are PUT to `/files/{sha}` first.
