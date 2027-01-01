@@ -1010,7 +1010,7 @@ impl Daemon {
         let phase = (running + pending > 0).then(|| st.phase.clone()).flatten();
         let last_abort = st.last_abort.clone();
         drop(st);
-        Status { ok: true, version: env!("CARGO_PKG_VERSION").into(), engine, running, pending, phase, cooldown_s_left: self.cooldown_left(), last_abort, mem: self.mem() }
+        Status { ok: true, version: crate::VERSION.into(), engine, running, pending, phase, cooldown_s_left: self.cooldown_left(), last_abort, mem: self.mem() }
     }
 
     pub fn engines(&self) -> Engines {

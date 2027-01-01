@@ -30,6 +30,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+/// The release (`TOWER_RELEASE`, set by deploy.py from the kernel's git tag); a plain build reports the frozen Cargo version.
+const VERSION: &str = match option_env!("TOWER_RELEASE") { Some(v) => v, None => env!("CARGO_PKG_VERSION") };
+
 const USAGE: &str = "usage: tower-labd serve [--port N] | tower-labd check-config [--config PATH]";
 
 /// One adapter per configured engine.
@@ -178,7 +181,7 @@ async fn serve(path: &std::path::Path, port: Option<u16>) -> anyhow::Result<()> 
     tokio::spawn(d.clone().watchdog());
     tokio::spawn(d.clone().renewer());
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    eprintln!("tower-labd {} on http://{addr} · data {}", env!("CARGO_PKG_VERSION"), data.display());
+    eprintln!("tower-labd {} on http://{addr} · data {}", VERSION, data.display());
     axum::serve(listener, http::router(d.clone())).with_graceful_shutdown(shutdown()).await?;
     d.stop_engine("shutdown", None).await;
     Ok(())

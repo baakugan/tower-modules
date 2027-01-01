@@ -1084,7 +1084,7 @@ async fn echo_end_to_end_over_http() {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let c = LabClient::new(&base);
 
-    assert_eq!(c.health().await.unwrap().version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(c.health().await.unwrap().version, crate::VERSION);
     let bytes = {
         let mut out = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_fn(3, 3, |x, y| image::Rgb([x as u8 * 80, y as u8 * 80, 200])).write_to(&mut out, image::ImageFormat::Png).unwrap();
