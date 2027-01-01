@@ -4,8 +4,10 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.2.36"
+version = "0.0.0"
 
+# The release number is the git tag `vX.Y.Z`, set by deploy.py (`tag_bump`); the Cargo version stays `0.0.0` so
+# consumer lockfiles never change on a kernel release.
 # Shared modules for the tower apps (zwerk, TriebWerk). Each crate depends on the kernel by path — the SAME
 # ~/projects/tower-core master checkout the apps use (ADR 0036) — so an app never links a second tower-core copy.
 [workspace.dependencies]

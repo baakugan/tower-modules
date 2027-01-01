@@ -62,7 +62,7 @@ pub fn router(d: App) -> Router {
 }
 
 async fn health() -> Json<Health> {
-    Json(Health { ok: true, version: env!("CARGO_PKG_VERSION").into() })
+    Json(Health { ok: true, version: crate::VERSION.into() })
 }
 
 async fn status(State(d): State<App>) -> Json<lab_engine::wire::Status> {
