@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "tower-core"
-version = "0.13.29"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "tower-files"
-version = "0.13.29"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2054,7 +2054,7 @@ checksum = "121c2a6cda46980bb0fcd1647ffaf6cd3fc79a013de288782836f6df9c48780e"
 
 [[package]]
 name = "tower-queue"
-version = "0.13.29"
+version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
