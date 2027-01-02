@@ -5,9 +5,11 @@
 //! private one (English UI, everything else). Both get the module id `dossier` and their own `dossier*` tables in
 //! their own DB — no dossier exists in both apps, nothing syncs.
 //!
-//! - Entity `dossier` (main surface): `name`, `slug` (unique, immutable), `kind`, `parent` (no cycles), `opens`
-//!   (ADR 0043: an internal address such as `#e=parts` — a plain click on the row opens it instead of the record),
-//!   the page (`note_md`), documents + images through the kernel `documents` table.
+//! - Data table `dossier` (main surface; ADR 0063, provisioned on the module's `dossier` table, plan 467): `name`,
+//!   `slug` (unique, immutable), `kind` and `opens` (ADR 0043: an internal address such as `#e=parts` — a plain click
+//!   on the row opens it instead of the record) are the module's and locked; `parent` (no cycles), `children`,
+//!   `facts`, `events`, `last_event` are code fields; the user adds own properties and row templates. The page
+//!   (`note_md`), documents through the kernel `documents` table, pictures in the table's picture strip.
 //! - Entity `dossier_fact` (second entity, ADR 0025 §4): one dated value of one key — `valid_to` empty = current.
 //! - Entity `dossier_key`: the fixed key vocabulary (seeded insert-if-missing; a fact can only use a key from here).
 //! - One WriteHook [`rules::DossierRules`] holds every rule (close-on-replace, unknown key, secrets, slug, cycles).
@@ -22,8 +24,8 @@ pub mod tools;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
-use tower_core::module::{McpTool, Module, UiCss, WriteHook};
-use tower_core::schema::{Entity, Kind, Target, col, formula, ic, rel_fk, rel_ro};
+use tower_core::module::{FieldDecl, McpTool, Module, TableDecl, UiCss, WriteHook};
+use tower_core::schema::{Entity, Field, Kind, Target, col, formula, ic, rel_fk, rel_ro};
 use tower_core::{Migration, now};
 
 /// Module id: URL `/api/m/dossier`, `_migrations.module`, nav entry. Same key as the main entity.
@@ -54,6 +56,19 @@ const AFTER_KERNEL: &[Migration] = &[
 
 /// Dossier kinds (Select options, in this order).
 pub const KINDS: &[&str] = &["person", "company", "brand", "place", "device", "account", "animal", "other"];
+/// The `kind` options a dossier table starts with: (name, colour, group) in [`KINDS`] order.
+const KIND_OPTIONS: &[(&str, &str, &str)] = &[
+    ("person", "blue", ""),
+    ("company", "green", ""),
+    ("brand", "purple", ""),
+    ("place", "orange", ""),
+    ("device", "gray", ""),
+    ("account", "yellow", ""),
+    ("animal", "brown", ""),
+    ("other", "default", ""),
+];
+/// One-shot after provisioning: the pictures of `dossier_images` into the table's picture strip.
+const IMAGES_TO_STRIP: &str = "005_images_to_strip";
 /// Sections of the page, in page order: (key, English label, German label).
 pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("legal", "Legal", "Rechtliches"),
@@ -164,7 +179,83 @@ pub fn section_label(lang: Lang, section: &str) -> String {
     SECTIONS.iter().find(|s| s.0 == section).map(|s| lang.t(s.2, s.1).to_string()).unwrap_or_else(|| section.to_string())
 }
 
-/// The four entities, labelled in `lang` (built once per language).
+const fn field(key: &'static str, label: &'static str, kind: Kind, locked: bool, options: &'static [(&'static str, &'static str, &'static str)]) -> FieldDecl {
+    FieldDecl { key, label, kind, locked, options }
+}
+
+/// The dossier table of the German instance (zwerk). `name`, `slug`, `kind` and `opens` are the module's and locked
+/// (rules, tools, port and ADR 0043 read them); Created / Edited were handed to the user once; the rest is code.
+pub const DOSSIER_DE: TableDecl = TableDecl {
+    key: DOSSIER,
+    label: "Dossiers",
+    icon: "🗂",
+    table: Some("dossier"),
+    fields: &[
+        field("name", "Name", Kind::Title, true, &[]),
+        field("slug", "Kürzel", Kind::Text, true, &[]),
+        field("kind", "Art", Kind::Select, true, KIND_OPTIONS),
+        field("opens", "Öffnet", Kind::Url, true, &[]),
+    ],
+    adopt: &[field("created", "Erstellt", Kind::Created, false, &[]), field("edited", "Bearbeitet", Kind::Edited, false, &[])],
+    computed: code_de,
+    tool_args: &["entity"],
+};
+
+/// The dossier table of the English instance (TriebWerk): [`DOSSIER_DE`] in English.
+pub const DOSSIER_EN: TableDecl = TableDecl {
+    key: DOSSIER,
+    label: "Dossiers",
+    icon: "🗂",
+    table: Some("dossier"),
+    fields: &[
+        field("name", "Name", Kind::Title, true, &[]),
+        field("slug", "Slug", Kind::Text, true, &[]),
+        field("kind", "Kind", Kind::Select, true, KIND_OPTIONS),
+        field("opens", "Opens", Kind::Url, true, &[]),
+    ],
+    adopt: &[field("created", "Created", Kind::Created, false, &[]), field("edited", "Edited", Kind::Edited, false, &[])],
+    computed: code_en,
+    tool_args: &["entity"],
+};
+
+const TABLES_DE: &[TableDecl] = &[DOSSIER_DE];
+const TABLES_EN: &[TableDecl] = &[DOSSIER_EN];
+
+/// The dossier table of an instance in `lang`.
+pub fn tables(lang: Lang) -> &'static [TableDecl] {
+    if lang == Lang::De { TABLES_DE } else { TABLES_EN }
+}
+
+fn code_de() -> Vec<Field> {
+    code(Lang::De)
+}
+
+fn code_en() -> Vec<Field> {
+    code(Lang::En)
+}
+
+/// The dossier table's code fields: the parent (fk `parent_row`, no cycles — `DossierRules`), the children, the
+/// current facts, the events and the last event. The cover is the kernel's (first picture of the strip).
+fn code(lang: Lang) -> Vec<Field> {
+    use Kind::*;
+    let t = |de: &'static str, en: &'static str| lang.t(de, en);
+    let dossier_t = Target { key: DOSSIER, table: "dossier", title_tpl: "{a}.name" };
+    let event_t = Target { key: EVENT, table: "dossier_event", title_tpl: "{a}.title" };
+    vec![
+        rel_fk("parent", t("Übergeordnet", "Parent"), "parent_row", dossier_t),
+        rel_ro("children", t("Untergeordnet", "Children"), dossier_t, "SELECT x.id FROM dossier x WHERE x.parent_row = t.id AND x.deleted_at IS NULL"),
+        formula(
+            "facts",
+            t("Aktuelle Fakten", "Current facts"),
+            Number,
+            "SELECT COUNT(*) FROM dossier_fact f WHERE f.dossier_row = t.id AND f.deleted_at IS NULL AND (f.valid_to IS NULL OR f.valid_to = '')",
+        ),
+        rel_ro("events", t("Ereignisse", "Events"), event_t, "SELECT e.id FROM dossier_event e WHERE e.dossier_row = t.id AND e.deleted_at IS NULL"),
+        formula("last_event", t("Letztes Ereignis", "Last event"), Date, "SELECT MAX(e.at) FROM dossier_event e WHERE e.dossier_row = t.id AND e.deleted_at IS NULL"),
+    ]
+}
+
+/// The three module entities (fact, key, event), labelled in `lang` (built once per language).
 pub fn entities(lang: Lang) -> &'static [Entity] {
     static EN: OnceLock<Vec<Entity>> = OnceLock::new();
     static DE: OnceLock<Vec<Entity>> = OnceLock::new();
@@ -179,48 +270,9 @@ fn build_entities(lang: Lang) -> Vec<Entity> {
     let key_t = Target { key: KEY, table: "dossier_key", title_tpl: "{a}.key" };
     let fact_title = "COALESCE((SELECT k.key FROM dossier_key k WHERE k.id = {a}.key_row) || ': ', '') || {a}.value";
     let fact_t = Target { key: FACT, table: "dossier_fact", title_tpl: fact_title };
-    let event_t = Target { key: EVENT, table: "dossier_event", title_tpl: "{a}.title" };
     let mut section = formula("section", t("Abschnitt", "Section"), Select, "SELECT k.section FROM dossier_key k WHERE k.id = t.key_row");
     section.options_from = Some((KEY, "section"));
     vec![
-        Entity {
-            key: DOSSIER,
-            label: t("Dossiers", "Dossiers"),
-            singular: t("Dossier", "Dossier"),
-            table: "dossier",
-            title_tpl: "{a}.name",
-            title_field: "name",
-            icon: "🗂",
-            fields: vec![
-                col("name", t("Name", "Name"), Title),
-                ic("🔗", col("slug", t("Kürzel", "Slug"), Text)),
-                col("kind", t("Art", "Kind"), Select),
-                rel_fk("parent", t("Übergeordnet", "Parent"), "parent_row", dossier_t),
-                col("opens", t("Öffnet", "Opens"), Url),
-                rel_ro("children", t("Untergeordnet", "Children"), dossier_t, "SELECT x.id FROM dossier x WHERE x.parent_row = t.id AND x.deleted_at IS NULL"),
-                formula(
-                    "facts",
-                    t("Aktuelle Fakten", "Current facts"),
-                    Number,
-                    "SELECT COUNT(*) FROM dossier_fact f WHERE f.dossier_row = t.id AND f.deleted_at IS NULL AND (f.valid_to IS NULL OR f.valid_to = '')",
-                ),
-                rel_ro("events", t("Ereignisse", "Events"), event_t, "SELECT e.id FROM dossier_event e WHERE e.dossier_row = t.id AND e.deleted_at IS NULL"),
-                formula("last_event", t("Letztes Ereignis", "Last event"), Date, "SELECT MAX(e.at) FROM dossier_event e WHERE e.dossier_row = t.id AND e.deleted_at IS NULL"),
-                formula(
-                    "cover",
-                    t("Bild", "Image"),
-                    Image,
-                    "SELECT f.sha256 || '.' || f.ext FROM dossier_images di JOIN files f ON f.id = di.file_id WHERE di.dossier_id = t.id AND f.width IS NOT NULL ORDER BY di.position, di.id LIMIT 1",
-                ),
-                col("created", t("Erstellt", "Created"), Created),
-                col("edited", t("Bearbeitet", "Edited"), Edited),
-            ],
-            has_images: true,
-            image_table: Some(("dossier_images", "dossier_id")),
-            searchable: true,
-            tool_args: &["entity"],
-            tip_fields: &[],
-        },
         Entity {
             key: FACT,
             label: t("Fakten", "Facts"),
@@ -307,8 +359,9 @@ fn build_entities(lang: Lang) -> Vec<Entity> {
     ]
 }
 
-/// Select options + the key vocabulary, insert-if-missing (runs after every migration; never overwrites a
-/// label or sort Philip changed by hand).
+/// Select options of the module entities + the key vocabulary, insert-if-missing (runs after every migration; never
+/// overwrites a label or sort Philip changed by hand). The dossier table's `kind` options are the kernel's to seed,
+/// once, while the field has none.
 pub fn seed(c: &Connection, lang: Lang) -> anyhow::Result<()> {
     let opt = |entity: &str, field: &str, name: &str, color: &str, pos: usize| {
         c.execute(
@@ -316,10 +369,6 @@ pub fn seed(c: &Connection, lang: Lang) -> anyhow::Result<()> {
             params![entity, field, name, color, pos as i64],
         )
     };
-    let kind_colors = ["blue", "green", "purple", "orange", "gray", "yellow", "brown", "default"];
-    for (i, k) in KINDS.iter().enumerate() {
-        opt(DOSSIER, "kind", k, kind_colors[i], i)?;
-    }
     let sec_colors = ["purple", "red", "blue", "green", "orange", "pink", "gray"];
     for (i, s) in SECTIONS.iter().enumerate() {
         opt(KEY, "section", s.0, sec_colors[i], i)?;
@@ -345,6 +394,35 @@ pub fn seed(c: &Connection, lang: Lang) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Once, after provisioning (recorded as `dossier/005_images_to_strip`): the pictures of the old `dossier_images`
+/// move into the dossier table's picture strip — same ids, rows, files and positions, so the kernel `cover` is the
+/// picture the old cover formula showed — and `dossier_images` is dropped. Board and gallery views of `dossier`
+/// without a `preview` get `preview: "none"` (a data table has a `cover`; they showed none).
+fn images_to_strip(c: &Connection) -> anyhow::Result<()> {
+    let done: bool = c.query_row("SELECT COUNT(*) > 0 FROM _migrations WHERE module = ? AND name = ?", [ID, IMAGES_TO_STRIP], |r| r.get(0))?;
+    if done {
+        return Ok(());
+    }
+    let id: i64 = c.query_row("SELECT id FROM _entities WHERE key = ?", [DOSSIER], |r| r.get(0))?;
+    let old: bool = c.query_row("SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'dossier_images'", [], |r| r.get(0))?;
+    let tx = c.unchecked_transaction()?;
+    if old {
+        tx.execute_batch(&format!(
+            "INSERT INTO u_{id}_images (id, row_id, file_id, position, alt, notion_block_id, created_at)
+               SELECT id, dossier_id, file_id, position, alt, notion_block_id, created_at FROM dossier_images ORDER BY id;
+             DROP TABLE dossier_images;"
+        ))?;
+    }
+    tx.execute(
+        "UPDATE views SET config = json_set(config, '$.preview', 'none') \
+         WHERE entity = ? AND type IN ('board', 'gallery') AND json_valid(config) AND json_type(config, '$.preview') IS NULL",
+        [DOSSIER],
+    )?;
+    tx.execute("INSERT INTO _migrations (module, name, applied_at) VALUES (?, ?, ?)", params![ID, IMAGES_TO_STRIP, now()])?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// The app's default views of this module, in the `tower_web::DefaultView` tuple shape
 /// `(entity, name, type, position, config)` — the app appends them to its own list.
 pub fn default_views(lang: Lang) -> Vec<(&'static str, &'static str, &'static str, i64, Value)> {
@@ -352,7 +430,7 @@ pub fn default_views(lang: Lang) -> Vec<(&'static str, &'static str, &'static st
     let t = |de: &'static str, en: &'static str| lang.t(de, en);
     vec![
         (DOSSIER, t("Alle", "All"), "table", 0, json!({"columns": cols(&["name", "slug", "kind", "parent", "facts", "edited"]), "sorts": [{"field": "name", "dir": "asc"}], "aggs": {"name": "count"}, "frozen": 1})),
-        (DOSSIER, t("Nach Art", "By kind"), "board", 1, json!({"columns": cols(&["name", "slug", "parent"]), "board_by": "kind", "card_size": "medium", "board_order": KINDS, "sorts": [{"field": "name", "dir": "asc"}]})),
+        (DOSSIER, t("Nach Art", "By kind"), "board", 1, json!({"columns": cols(&["name", "slug", "parent"]), "board_by": "kind", "card_size": "medium", "board_order": KINDS, "preview": "none", "sorts": [{"field": "name", "dir": "asc"}]})),
         (FACT, t("Aktuell", "Current"), "table", 0, json!({"columns": cols(&["value", "key", "dossier", "section", "valid_from", "source", "verified"]),
             "sorts": [{"field": "dossier", "dir": "asc"}, {"field": "section", "dir": "asc"}], "aggs": {"value": "count"}, "frozen": 1,
             "filter": {"op": "and", "items": [{"field": "current", "cmp": "eq", "value": true}]}})),
@@ -392,11 +470,15 @@ impl Module for DossierModule {
     fn entities(&self) -> &'static [Entity] {
         entities(self.inst.lang)
     }
+    fn tables(&self) -> &'static [TableDecl] {
+        tables(self.inst.lang)
+    }
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS
     }
     fn seed(&self, c: &Connection) -> anyhow::Result<()> {
         tower_core::migrate_module(c, ID, AFTER_KERNEL)?;
+        images_to_strip(c)?;
         seed(c, self.inst.lang)
     }
     fn write_hooks(&self) -> Vec<Arc<dyn WriteHook>> {
@@ -501,9 +583,12 @@ mod tests {
         assert!(m.ui_js().unwrap().contains("data-dossier"));
         // German labels for the zwerk instance; same keys/fields
         let de = entities(Lang::De);
-        assert_eq!(de[0].label, "Dossiers");
-        assert_eq!(de[1].field("valid_from").unwrap().label, "Gültig ab");
-        assert_eq!(entities(Lang::En)[1].field("valid_from").unwrap().label, "Valid from");
+        assert_eq!(tables(Lang::De)[0].label, "Dossiers");
+        assert_eq!(tables(Lang::De)[0].fields[1].label, "Kürzel");
+        assert_eq!(tables(Lang::En)[0].fields[1].label, "Slug");
+        assert_eq!(de.iter().map(|e| e.key).collect::<Vec<_>>(), [FACT, KEY, EVENT]);
+        assert_eq!(de[0].field("valid_from").unwrap().label, "Gültig ab");
+        assert_eq!(entities(Lang::En)[0].field("valid_from").unwrap().label, "Valid from");
         assert_eq!(default_views(Lang::De).len(), 8);
     }
 
@@ -548,7 +633,7 @@ mod tests {
         ch.insert("kind".into(), json!("device"));
         ch.insert("opens".into(), json!("#e=parts"));
         let (id, _) = db.write(|c| tower_core::write::create(c, "test", DOSSIER, &ch)).unwrap();
-        let row = db.read(|c| tower_core::query::get_row(c, &tower_core::schema::DynEntity::from(&entities(Lang::En)[0]), id)).unwrap().unwrap();
+        let row = db.read(|c| tower_core::query::get_row(c, &tower_core::schema::registry().get(DOSSIER).unwrap(), id)).unwrap().unwrap();
         assert_eq!(row["values"]["opens"], "#e=parts");
         assert_eq!(row["values"]["slug"], "hardware");
     }
@@ -559,8 +644,8 @@ mod tests {
         // a DB from before 004: dossier covers came from the first decodable image document
         t.db.write(|c| {
             c.execute_batch(
-                "DROP TABLE dossier_images;
-                 DELETE FROM _migrations WHERE module = 'dossier' AND name IN ('004_images', '004b_images_backfill');
+                "DROP TABLE IF EXISTS dossier_images;
+                 DELETE FROM _migrations WHERE module = 'dossier' AND name IN ('004_images', '004b_images_backfill', '005_images_to_strip');
                  INSERT INTO dossier (id, created_at, updated_at, name, slug) VALUES (1, 'x', 'x', 'A', 'a'), (2, 'x', 'x', 'B', 'b'), (3, 'x', 'x', 'C', 'c');
                  INSERT INTO files (id, sha256, ext, mime, bytes, width, created_at) VALUES
                    (1, 's1', 'pdf', 'application/pdf', 1, NULL, 'x'), (2, 's2', 'jpg', 'image/jpeg', 1, NULL, 'x'),
@@ -574,9 +659,11 @@ mod tests {
         })
         .unwrap();
         let path = t.path;
+        // the backfill lands in dossier_images, which the move (005) then empties into the table's picture strip
         let imgs = |db: &tower_core::Db| {
+            let (strip, owner) = tower_core::schema::image_table(DOSSIER).unwrap();
             db.read(|c| {
-                let mut s = c.prepare("SELECT dossier_id, file_id, position FROM dossier_images ORDER BY id")?;
+                let mut s = c.prepare(&format!("SELECT {owner}, file_id, position FROM {strip} ORDER BY id"))?;
                 Ok(s.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?)
             })
             .unwrap()
@@ -584,11 +671,12 @@ mod tests {
         let db = tower_core::Db::open(&path).unwrap();
         // A: the first decodable image (not the PDF, not the undecodable jpg); B: only a trashed one; C: none
         assert_eq!(imgs(&db), vec![(1, 3, 0)]);
-        let row = db.read(|c| tower_core::query::get_row(c, &tower_core::schema::DynEntity::from(&entities(Lang::En)[0]), 1)).unwrap().unwrap();
+        let row = db.read(|c| tower_core::query::get_row(c, &tower_core::schema::registry().get(DOSSIER).unwrap(), 1)).unwrap().unwrap();
         assert_eq!(row["values"]["cover"], "s3.jpg");
         assert_eq!(db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM documents WHERE row_id = 1 AND deleted_at IS NULL", [], |r| r.get::<_, i64>(0))?)).unwrap(), 4, "documents stay");
         // the backfill ran once: removing the picture and reopening does not bring it back
-        db.write(|c| Ok(c.execute("DELETE FROM dossier_images", [])?)).unwrap();
+        let (strip, _) = tower_core::schema::image_table(DOSSIER).unwrap();
+        db.write(|c| Ok(c.execute(&format!("DELETE FROM {strip}"), [])?)).unwrap();
         drop(db);
         let db = tower_core::Db::open(&path).unwrap();
         assert!(imgs(&db).is_empty());
