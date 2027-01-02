@@ -224,26 +224,20 @@ async function mlGear() {
     fromIn.push(f); replyIn.push(r);
     return h('div', { class: 'ui-stack mail-tight' }, h('div', { class: 'mail-hint' }, i.key), ui.field(mt('gate.from'), f), ui.field(mt('gate.reply'), r));
   });
-  const prev = document.activeElement;
-  const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); prev?.focus?.(); };
-  const kd = e => { if (!bg.isConnected) return; if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
-  const save = h('button', { class: 'btn primary', onclick: async () => {
+  const save = async d => {
     const lines = t => t.value.split('\n').map(s => s.trim()).filter(Boolean);
     const body = { own: lines(own), trusted: lines(tr), identities: ids.map((i, x) => ({ key: i.key, from: fromIn[x].value.trim(), reply_to: replyIn[x].value.trim() || null })) };
-    try { const r = await api(`${MAIL_API}/gate`, { body }); if (r.batch) pushUndo(r.batch, mt('gate.saved')); else toast(mt('gate.saved'), 'ok'); done(); }
+    try { const r = await api(`${MAIL_API}/gate`, { body }); if (r.batch) pushUndo(r.batch, mt('gate.saved')); else toast(mt('gate.saved'), 'ok'); d.close(); }
     catch (e) { fail(e); }
-  } }, mt('gate.save'));
-  const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
-    h('div', { class: 'ask mail-gate', role: 'dialog', 'aria-modal': 'true', 'aria-label': mt('gear') },
-      h('h3', { class: 'mail-gate-t' }, mt('gear')),
-      h('div', { class: 'ui-stack mail-gate-b' },
-        // the identities are several inputs: a field group, not one <label>
-        h('div', { class: 'ui-field' }, h('span', { class: 'ui-field-l' }, mt('gate.ids')), ...idRows, h('span', { class: 'ui-field-hint' }, mt('gate.ids_hint'))),
-        ui.field(mt('gate.own'), own, mt('gate.own_hint')),
-        ui.field(mt('gate.trusted'), tr, mt('gate.trusted_hint'))),
-      h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: done }, t('cancel')), save)));
-  document.addEventListener('keydown', kd, true);
-  document.body.append(bg); wtBind(bg, done); (fromIn[0] || own).focus();
+  };
+  // the kernel's one modal (ui.dialog, ADR 0068): this module supplies the content only
+  ui.dialog({ cls: 'mail-gate', title: mt('gear'), head: h('h3', { class: 'mail-gate-t' }, mt('gear')), focus: fromIn[0] || own,
+    body: h('div', { class: 'ui-stack mail-gate-b' },
+      // the identities are several inputs: a field group, not one <label>
+      h('div', { class: 'ui-field' }, h('span', { class: 'ui-field-l' }, mt('gate.ids')), ...idRows, h('span', { class: 'ui-field-hint' }, mt('gate.ids_hint'))),
+      ui.field(mt('gate.own'), own, mt('gate.own_hint')),
+      ui.field(mt('gate.trusted'), tr, mt('gate.trusted_hint'))),
+    buttons: [{ label: t('cancel') }, { label: mt('gate.save'), cls: 'primary', run: save }] });
 }
 
 async function showMail() {

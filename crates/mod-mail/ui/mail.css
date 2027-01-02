@@ -34,7 +34,7 @@
 .mail-frame-h{padding:var(--s6) var(--s10);font-size:var(--fs-sm2);border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent)}
 .mail-frame iframe{display:block;width:100%;height:760px;border:0}
 .mail-gate-t{margin:0 0 var(--s12);font-size:1em}
-.mail-gate-b{--gap:var(--s14);margin-bottom:var(--s16)}
+.mail-gate-b{--gap:var(--s14)}
 .mail-gate textarea{resize:vertical}
 .mail-cards{--tile-min:240px;margin:var(--s8) 0 var(--s4)}
 .mail-cards .scard{cursor:default}
