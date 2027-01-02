@@ -396,8 +396,8 @@ pub fn seed(c: &Connection, lang: Lang) -> anyhow::Result<()> {
 
 /// Once, after provisioning (recorded as `dossier/005_images_to_strip`): the pictures of the old `dossier_images`
 /// move into the dossier table's picture strip — same ids, rows, files and positions, so the kernel `cover` is the
-/// picture the old cover formula showed — and `dossier_images` is dropped. Board and gallery views of `dossier`
-/// without a `preview` get `preview: "none"` (a data table has a `cover`; they showed none).
+/// picture the old cover formula showed — and `dossier_images` is dropped. Views stay as they are: the old entity had
+/// a `cover` field too, so a card view without `preview` keeps showing it.
 fn images_to_strip(c: &Connection) -> anyhow::Result<()> {
     let done: bool = c.query_row("SELECT COUNT(*) > 0 FROM _migrations WHERE module = ? AND name = ?", [ID, IMAGES_TO_STRIP], |r| r.get(0))?;
     if done {
@@ -413,11 +413,6 @@ fn images_to_strip(c: &Connection) -> anyhow::Result<()> {
              DROP TABLE dossier_images;"
         ))?;
     }
-    tx.execute(
-        "UPDATE views SET config = json_set(config, '$.preview', 'none') \
-         WHERE entity = ? AND type IN ('board', 'gallery') AND json_valid(config) AND json_type(config, '$.preview') IS NULL",
-        [DOSSIER],
-    )?;
     tx.execute("INSERT INTO _migrations (module, name, applied_at) VALUES (?, ?, ?)", params![ID, IMAGES_TO_STRIP, now()])?;
     tx.commit()?;
     Ok(())
@@ -430,7 +425,7 @@ pub fn default_views(lang: Lang) -> Vec<(&'static str, &'static str, &'static st
     let t = |de: &'static str, en: &'static str| lang.t(de, en);
     vec![
         (DOSSIER, t("Alle", "All"), "table", 0, json!({"columns": cols(&["name", "slug", "kind", "parent", "facts", "edited"]), "sorts": [{"field": "name", "dir": "asc"}], "aggs": {"name": "count"}, "frozen": 1})),
-        (DOSSIER, t("Nach Art", "By kind"), "board", 1, json!({"columns": cols(&["name", "slug", "parent"]), "board_by": "kind", "card_size": "medium", "board_order": KINDS, "preview": "none", "sorts": [{"field": "name", "dir": "asc"}]})),
+        (DOSSIER, t("Nach Art", "By kind"), "board", 1, json!({"columns": cols(&["name", "slug", "parent"]), "board_by": "kind", "card_size": "medium", "board_order": KINDS, "sorts": [{"field": "name", "dir": "asc"}]})),
         (FACT, t("Aktuell", "Current"), "table", 0, json!({"columns": cols(&["value", "key", "dossier", "section", "valid_from", "source", "verified"]),
             "sorts": [{"field": "dossier", "dir": "asc"}, {"field": "section", "dir": "asc"}], "aggs": {"value": "count"}, "frozen": 1,
             "filter": {"op": "and", "items": [{"field": "current", "cmp": "eq", "value": true}]}})),

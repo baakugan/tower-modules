@@ -131,10 +131,10 @@ fn dossier_is_a_provisioned_table_with_its_pictures_moved() {
         assert_eq!(n(c, "SELECT COUNT(*) FROM _migrations WHERE module = 'dossier' AND name = '005_images_to_strip'"), 1);
         // the kernel cover is the old cover
         assert_eq!(covers(c, &format!("SELECT d.id, (SELECT {} FROM dossier t WHERE t.id = d.id) FROM dossier d ORDER BY d.id", e.field("cover").unwrap().expr)), before_covers);
-        // views: the board without preview gets none, the gallery keeps its cover, the table is untouched
+        // views untouched: the old entity had a `cover` too, so a board without preview keeps showing it
         let views: Vec<(String, String)> =
             c.prepare("SELECT name, config FROM views WHERE entity = 'dossier' ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-        assert_eq!(views, [("By kind".into(), r#"{"board_by":"kind","preview":"none"}"#.into()), ("Gallery".into(), r#"{"preview":"cover"}"#.into()), ("All".into(), "{}".into())]);
+        assert_eq!(views, [("By kind".into(), r#"{"board_by":"kind"}"#.into()), ("Gallery".into(), r#"{"preview":"cover"}"#.into()), ("All".into(), "{}".into())]);
         // the options the DB had stay (the user's included), none seeded over them
         let opts: Vec<String> =
             c.prepare("SELECT name FROM prop_options WHERE entity = 'dossier' AND field = 'kind' ORDER BY position")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
