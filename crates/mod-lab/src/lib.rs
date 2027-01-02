@@ -290,6 +290,9 @@ mod instance_tests {
         if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::css_lint::lint_module(&m)) {
             panic!("UI lint (ADR 0060):\n{r}");
         }
+        if let Some(r) = tower_core::css_lint::report(m.id(), &tower_core::js_lint::lint_js_keys(m.ui_js().unwrap_or(""))) {
+            panic!("Key-listener lint (ADR 0068):\n{r}");
+        }
     }
 
     /// The frontend reads one env var, `<PREFIX>_LAB_URL`, and falls back to labd's loopback port.

@@ -915,6 +915,9 @@ mod tests {
         if let Some(r) = tower_core::css_lint::report(FilesModule.id(), &tower_core::css_lint::lint_module(&FilesModule)) {
             panic!("UI lint (ADR 0060):\n{r}");
         }
+        if let Some(r) = tower_core::css_lint::report(FilesModule.id(), &tower_core::js_lint::lint_js_keys(FilesModule.ui_js().unwrap_or(""))) {
+            panic!("Key-listener lint (ADR 0068):\n{r}");
+        }
     }
 
     /// An app database with the kernel's journal (`batches`, `audit_log`).

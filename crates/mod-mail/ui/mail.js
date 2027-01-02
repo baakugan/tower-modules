@@ -204,6 +204,20 @@ const mlCards = (...cards) => h('div', { class: 'ui-tiles mail-cards' }, ...card
 const mlState = k => ui.state(mt(`st.${k.state}`, { at: mlWhen(k.resume_at) }), { running: 'ok', waiting: 'warn', done: 'quiet', error: 'bad' }[k.state] || '');
 const mlValid = a => /^[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}$/.test((a || '').trim());
 const mlWhen = s => String(s || '').replace('T', ' ').slice(0, 16);
+/** A kit table (ui.table) as a kernel cursor in scope `page:mail` (ADR 0068): ↑/↓ and j/k move; `cb` = the verbs'
+ *  callbacks by row index (onOpen = Enter, onSelect = Space / x). The state key keeps the row across reloads. */
+function mlCursor(tbl, key, cb = {}) {
+  const tr = id => tbl.tBodies[0]?.rows[+id] || null;
+  const wrap = f => f && ((id, col, ...a) => f(+id, ...a));
+  return ui.cursor.attach(tbl, {
+    key, scope: 'page:mail', mode: 'index', role: 'grid',
+    items: () => Array.from(tbl.tBodies[0]?.rows || [], (_, i) => String(i)),
+    el: tr,
+    hit: n => { const r = n.closest?.('tbody tr'); return r && tbl.contains(r) ? { id: String(r.sectionRowIndex) } : null; },
+    insets: () => ({ top: tbl.tHead?.offsetHeight || 0 }),
+    onOpen: wrap(cb.onOpen), onSelect: wrap(cb.onSelect),
+  });
+}
 
 function mlStopPolls() { clearTimeout(ML.poll); ML.poll = null; clearInterval(ML.soPoll); ML.soPoll = null; clearTimeout(ML.nlPoll); ML.nlPoll = null; }
 
@@ -242,7 +256,7 @@ async function mlGear() {
         ui.field(mt('gate.own'), own, mt('gate.own_hint')),
         ui.field(mt('gate.trusted'), tr, mt('gate.trusted_hint'))),
       h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: done }, t('cancel')), save)));
-  document.addEventListener('keydown', kd, true);
+  document.addEventListener('keydown', kd, true);   // keys-lint: allow modal — the gate dialog's own Esc (capture, before the kernel ladder)
   document.body.append(bg); wtBind(bg, done); (fromIn[0] || own).focus();
 }
 
@@ -396,8 +410,14 @@ function mlRenderQueue(body) {
       x.identity || '', stateCell, acts] };
   });
   // a ready row's click toggles its checkbox (dev-guide); buttons, links and the checkbox keep their own action
-  body.append(ui.table({ cols: ['', mt('c.col.name'), mt('c.col.to'), mt('c.col.subject'), mt('c.col.identity'), mt('c.col.state'), ''].map(label => ({ label })),
-    rows: tr, auto: true, onOpen: (o, e) => { if (!e.target.closest('input')) o.cb.click(); } }));
+  const tbl = ui.table({ cols: ['', mt('c.col.name'), mt('c.col.to'), mt('c.col.subject'), mt('c.col.identity'), mt('c.col.state'), ''].map(label => ({ label })),
+    rows: tr, auto: true, onOpen: (o, e) => { if (!e.target.closest('input')) o.cb.click(); } });
+  body.append(tbl);
+  // keyboard: Enter previews the row's mail, Space / x toggles a ready row's checkbox (the click's action)
+  mlCursor(tbl, 'mail:custom', {
+    onOpen: i => { if (!rows[i]) return false; mlPreview(rows[i].id); return true; },
+    onSelect: i => { const o = tr[i]; if (!o?.open) return false; o.cb.click(); return true; },
+  });
 }
 
 async function mlAct(id, action, body) {
@@ -542,7 +562,7 @@ async function mlLoadSent(p, quiet) {
   if (!d.total && ML.so.category === 'all' && !ML.so.q) { p.table.append(ui.empty(mt('s.empty'))); return; }
   if (!d.count) { p.table.append(ui.empty(mt('s.none_match'))); return; }
   const when = s => (s || '').replace('T', ' ');
-  p.table.append(ui.table({ auto: true, cols: ['s.col.status', 's.col.recipient', 's.col.subject', 's.col.kind', 's.col.to', 's.col.id', 's.col.sent', 's.col.check'].map(k => ({ label: mt(k) })),
+  p.table.append(mlCursor(ui.table({ auto: true, cols: ['s.col.status', 's.col.recipient', 's.col.subject', 's.col.kind', 's.col.to', 's.col.id', 's.col.sent', 's.col.check'].map(k => ({ label: mt(k) })),
     rows: d.rows.map(r => [
       [h('b', {}, r.emoji), ' ', r.label, r.repair ? h('div', {}, h('span', { class: 'chip' }, mt('s.repair'))) : null],
       r.customer || '',
@@ -552,7 +572,7 @@ async function mlLoadSent(p, quiet) {
       r.resend_id ? h('code', { class: 'mono mail-xs' }, r.resend_id) : h('span', { class: 'muted' }, '—'),
       when(r.when),
       [r.checked_at ? when(r.checked_at) : h('span', { class: 'muted' }, mt('s.never')),
-        r.send_error || r.check_error ? h('div', { class: 'mail-bad mail-xs' }, r.send_error || r.check_error) : null]]) }));
+        r.send_error || r.check_error ? h('div', { class: 'mail-bad mail-xs' }, r.send_error || r.check_error) : null]]) }), 'mail:sent').box);
 }
 
 /* ── Overview (zwerk) ────────────────────────────────────────────────────────────────────────── */
@@ -616,7 +636,9 @@ async function mlFuLoad(body) {
     return [hand, [r.name || '—', h('div', { class: 'muted mono mail-xs' }, `#${r.order_id}`)],
       [r.email, ' ', copy], r.kunden_nr || '', r.sale_date, String(r.days_since), (r.order_kinds || []).join(', ')];
   });
-  body.append(ui.table({ auto: true, cols: ['f.col.hand', 'f.col.name', 'f.col.email', 'f.col.no', 'f.col.sale', 'f.col.days', 'f.col.kinds'].map(k => ({ label: mt(k), num: k === 'f.col.days' })), rows }));
+  // keyboard: Space / x ticks the row's "sent by hand" box (it asks first)
+  body.append(mlCursor(ui.table({ auto: true, cols: ['f.col.hand', 'f.col.name', 'f.col.email', 'f.col.no', 'f.col.sale', 'f.col.days', 'f.col.kinds'].map(k => ({ label: mt(k), num: k === 'f.col.days' })), rows }),
+    'mail:followup', { onSelect: i => { const cb = rows[i]?.[0]; if (!cb || cb.checked) return false; cb.click(); return true; } }).box);
 }
 
 async function mlFuSendOrStop(btn, status, last, body) {

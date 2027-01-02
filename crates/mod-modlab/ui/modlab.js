@@ -89,9 +89,20 @@
     for (const x of o.orphans) notes.push(h('div', { class: 'ml-line ml-orphan', 'data-slug': x.slug },
       h('span', {}, mlT('orphan', x.slug, x.keys, x.updated_at.slice(0, 10))),
       h('button', { class: 'btn sm', type: 'button', onclick: () => mlDropOrphan(x) }, mlT('del'))));
-    v.replaceChildren(h('div', { class: 'ml-wrap' },
-      l.experiments.length ? ui.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : ui.empty(mlT('empty')),
-      notes.length ? h('div', { class: 'ml-notes' }, notes) : null));
+    const list = l.experiments.length ? ui.listRow(mlT('current'), l.experiments.map(mlItem), { numbered: true }) : null;
+    v.replaceChildren(h('div', { class: 'ml-wrap' }, list || ui.empty(mlT('empty')), notes.length ? h('div', { class: 'ml-notes' }, notes) : null));
+    if (list) mlCursor(list.querySelector('ol'), l.experiments.map(e => e.slug));
+  }
+  /** The experiment list as a kernel cursor (ADR 0068, scope `page:modlab`): ↑/↓ and j/k move, Enter opens. */
+  function mlCursor(ol, slugs) {
+    const el = s => ol.querySelector(`button[data-slug="${CSS.escape(s)}"]`);
+    ui.cursor.attach(ol, {
+      key: 'modlab:list', scope: 'page:modlab', mode: 'index',
+      items: () => slugs,
+      el,
+      hit: n => { const b = n.closest?.('button[data-slug]'); return b && ol.contains(b) ? { id: b.dataset.slug } : null; },
+      onOpen: s => { const b = el(s); if (!b) return false; b.click(); return true; },
+    });
   }
 
   /* ── one experiment ─────────────────────────────────────────────────────────────────────────────────── */

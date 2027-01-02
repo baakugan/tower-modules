@@ -8,6 +8,12 @@
   'use strict';
   ui.pages.files = { title: 'Files', icon: '📁', show: showFiles };
 
+  /* The editor's keys (editKeys below and the note editor's keymap) stay the editor's own element listeners; these
+     display-only entries list them under the page in the `?` sheet and the Keyboard tab (ADR 0068), never remappable. */
+  ui.keys.register({ id: 'files.edit_save', combo: 'mod+s', title: 'Save the file (editor)', scope: 'page:files', fixed: true, why: 'keys.why.note' });
+  ui.keys.register({ id: 'files.edit_done', combo: ['shift+Enter', 'mod+Enter'], title: 'Save and close the editor', scope: 'page:files', fixed: true, why: 'keys.why.note' });
+  ui.keys.register({ id: 'files.edit_close', combo: 'Escape', title: 'Close the editor', scope: 'page:files', fixed: true, why: 'keys.why.note' });
+
   /* ⌘E (kernel binding edit.toggle, tower-web app.js): the open file's read view ↔ source editor. Toggling out
      saves unsaved text first — the ⌘Enter confirm chord and the record note's autosave contract, not a discard
      (Philip 2026-12-23); Esc and Cancel stay the explicit discard. False when Files is not the surface or the
@@ -146,7 +152,8 @@
     } }, ...SORTS.map(([value, label]) => h('option', { value }, label)));
     if (!SORTS.some(([value]) => value === F.sort)) F.sort = 'newest';
     sortSel.value = F.sort;
-    F.list = h('div', { class: 'fv-list', tabindex: '0', role: 'tree', 'aria-label': 'Folders and files', onkeydown: treeKeys });
+    F.list = h('div', { class: 'fv-list', tabindex: '0', role: 'tree', 'aria-label': 'Folders and files' });
+    F.tc = ui.cursor.attach(F.list, treeCursor());
     F.bmBox = h('div', { class: 'fv-bms', hidden: true, 'aria-label': 'Bookmarks' });
     F.main = h('div', { class: 'fv-main' });
     v.append(h('div', { class: 'fv' },
@@ -351,6 +358,7 @@
     }
     F.list.replaceChildren(frag);
     F.list.querySelector('.fv-row.sel')?.scrollIntoView({ block: 'nearest' });
+    syncTree();
   }
 
   async function toggle(p) {
@@ -358,32 +366,61 @@
     renderTree();
   }
 
-  function move(d) {
-    const rs = rows().filter(x => x.e);
-    if (!rs.length) return;
-    const i = rs.findIndex(x => x.e.path === F.sel);
-    const n = i < 0 ? (d > 0 ? 0 : rs.length - 1) : Math.max(0, Math.min(rs.length - 1, i + d));
-    F.sel = rs[n].e.path;
-    renderTree();
+  /* The tree — or, while a search shows, its hit list — is a kernel cursor (ADR 0068, scope `page:files`): ↑/↓ and
+     j/k move, Home/End, Enter opens a file or hit and folds a folder, → unfolds (else the next row), ← folds (else
+     the parent folder). Ids: '/' + path for a tree row (a path never starts with '/'), 'hit:<n>' for a hit. The
+     tree's selection (F.sel, `.sel`) follows the keyboard cursor, not the pointer. */
+  const searching = () => (F.search?.value || '').trim().length >= 2;
+  const hitEls = () => [...F.list.querySelectorAll('.fv-hit')];
+  const rowEl = p => F.list.querySelector(`.fv-row[data-p="${CSS.escape(p)}"]`);
+  const entryAt = p => rows().find(x => x.e && x.e.path === p)?.e;
+  function treeCursor() {
+    return {
+      key: 'files:tree', scope: 'page:files', mode: 'index', role: 'tree',
+      items: () => searching() ? hitEls().map((_, i) => 'hit:' + i) : rows().filter(x => x.e).map(x => '/' + x.e.path),
+      el: id => id.startsWith('hit:') ? hitEls()[+id.slice(4)] || null : rowEl(id.slice(1)),
+      hit: n => {
+        const r = n.closest?.('.fv-hit, .fv-row[data-p]');
+        if (!r || !F.list.contains(r)) return null;
+        return { id: r.classList.contains('fv-hit') ? 'hit:' + hitEls().indexOf(r) : '/' + r.dataset.p };
+      },
+      onMove: (id, col, how) => {
+        if (how?.pointer) return;
+        if (id.startsWith('hit:')) { hitEls().forEach((x, i) => x.classList.toggle('sel', i === +id.slice(4))); return; }
+        if (F.sel === id.slice(1)) return;
+        F.sel = id.slice(1);
+        for (const r of F.list.querySelectorAll('.fv-row[data-p]')) {
+          const on = r.dataset.p === F.sel;
+          r.classList.toggle('sel', on);
+          r.setAttribute('aria-selected', on ? 'true' : 'false');
+        }
+      },
+      onOpen: id => {
+        if (id.startsWith('hit:')) {
+          const el = hitEls()[+id.slice(4)]; if (!el) return false;
+          location.hash = addr(F.root, el.dataset.p, '', +el.dataset.l || 0);
+          return true;
+        }
+        const e = entryAt(id.slice(1)); if (!e) return false;
+        if (e.dir) toggle(e.path); else location.hash = addr(F.root, e.path);
+        return true;
+      },
+      onH: (id, d) => {
+        if (id.startsWith('hit:')) return false;
+        const e = entryAt(id.slice(1)); if (!e) return false;
+        const open = e.dir && F.open.has(e.path);
+        if (d > 0) { if (e.dir && !open) toggle(e.path); else F.tc.move(1); }
+        else if (open) toggle(e.path);
+        else if (parent(e.path) !== '') F.tc.set('/' + parent(e.path));
+        return true;
+      },
+    };
   }
-
-  function treeKeys(ev) {
-    if ((F.search?.value || '').trim().length >= 2) return hitKeys(ev);
-    const cur = rows().find(x => x.e && x.e.path === F.sel)?.e;
-    switch (ev.key) {
-      case 'ArrowDown': move(1); break;
-      case 'ArrowUp': move(-1); break;
-      case 'ArrowRight': if (cur?.dir && !F.open.has(cur.path)) toggle(cur.path); else move(1); break;
-      case 'ArrowLeft':
-        if (cur?.dir && F.open.has(cur.path)) toggle(cur.path);
-        else if (cur && parent(cur.path) !== '') { F.sel = parent(cur.path); renderTree(); }
-        break;
-      case 'Home': if (cur) { F.sel = rows().find(x => x.e)?.e.path || F.sel; renderTree(); } break;
-      case 'End': { const last = rows().filter(x => x.e).pop()?.e; if (last) { F.sel = last.path; renderTree(); } break; }
-      case 'Enter': if (cur) cur.dir ? toggle(cur.path) : (location.hash = addr(F.root, cur.path)); break;
-      default: return;
-    }
-    ev.preventDefault();
+  /** After a tree render: the cursor sits on the selected row (the ring shows only in keyboard mode). */
+  function syncTree() {
+    const c = F.tc; if (!c) return;
+    if (F.sel && c.get()?.id !== '/' + F.sel && rowEl(F.sel)) c.set('/' + F.sel, null, { scroll: false, focus: false });
+    else c.apply();
   }
 
   async function refreshTree() {
@@ -433,7 +470,7 @@
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
       F.list.focus();
-      if (val.length >= 2) hitStep(1); else move(1);
+      F.tc.move(1);
     }
   }
   function highlightMatch(text, qs) {
@@ -477,25 +514,7 @@
     });
     if (r?.truncated) frag.append(h('div', { class: 'fv-more' }, 'Showing the first 200 matches — refine the query'));
     F.list.replaceChildren(frag);
-  }
-  function hitStep(d) {
-    const hs = [...F.list.querySelectorAll('.fv-hit')]; if (!hs.length) return;
-    let i = hs.findIndex(x => x.classList.contains('sel'));
-    i = i < 0 ? (d > 0 ? 0 : hs.length - 1) : Math.max(0, Math.min(hs.length - 1, i + d));
-    hs.forEach(x => x.classList.remove('sel'));
-    hs[i].classList.add('sel');
-    hs[i].scrollIntoView({ block: 'nearest' });
-  }
-  function hitKeys(ev) {
-    const hs = [...F.list.querySelectorAll('.fv-hit')]; if (!hs.length) return;
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      ev.preventDefault();
-      hitStep(ev.key === 'ArrowDown' ? 1 : -1);
-    } else if (ev.key === 'Enter') {
-      ev.preventDefault();
-      const el = hs.find(x => x.classList.contains('sel')) || hs[0];
-      location.hash = addr(F.root, el.dataset.p, '', +el.dataset.l || 0);
-    }
+    if (hits.length) F.tc.set('hit:0', null, { scroll: false, focus: false }); else F.tc.apply();
   }
 
   // ── folder view ────────────────────────────────────────────────────────────────────────────────
@@ -554,19 +573,28 @@
     } else {
       const openEntry = e => { location.hash = addr(F.root, e.path); };
       const trs = entries.map(e => h('tr', {
-        class: e.ignored ? 'dim' : null, tabindex: '0', 'data-open': '', 'data-p': e.path, 'data-q': qPath(e.path, 0, e),
+        class: e.ignored ? 'dim' : null, 'data-open': '', 'data-p': e.path, 'data-q': qPath(e.path, 0, e),
         title: `${e.path}${e.size != null ? ' · ' + fmtSize(e.size) : ''}${e.ignored ? ' · gitignored' : ''}${e.link ? ' · symlink' : ''}`,
         onclick: () => openEntry(e),
-        onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openEntry(e); } },
       },
         h('td', {}, h('div', { class: 'fv-fname' }, h('span', { class: 'fv-badge' }, entryBadge(e)), h('span', {}, e.name))),
         h('td', { class: 'num fv-col-s' }, e.dir ? '—' : fmtSize(e.size)),
         h('td', { class: 'num fv-col-m' }, fmtTime(e.mtime))));
-      content = [
-        h('table', { class: 'ui-table auto sticky fv-ftable' },
-          h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num fv-col-s' }, 'Size'), h('th', { class: 'num fv-col-m' }, 'Modified'))),
-          h('tbody', {}, ...trs)),
-        more ? h('div', { class: 'fv-more' }, `… ${more} more entries in this folder`) : null];
+      const tbl = h('table', { class: 'ui-table auto sticky fv-ftable' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num fv-col-s' }, 'Size'), h('th', { class: 'num fv-col-m' }, 'Modified'))),
+        h('tbody', {}, ...trs));
+      // the folder table is a kernel cursor too (scope `page:files`): ↑/↓ and j/k move, Enter opens
+      const byPath = new Map(entries.map(e => [e.path, e]));
+      ui.cursor.attach(tbl, {
+        key: `files:folder:${r}:${dir}`, scope: 'page:files', mode: 'index', role: 'grid',
+        items: () => entries.map(e => e.path),
+        el: p => tbl.querySelector(`tr[data-p="${CSS.escape(p)}"]`),
+        hit: n => { const tr = n.closest?.('tr[data-p]'); return tr && tbl.contains(tr) ? { id: tr.dataset.p } : null; },
+        scroller: () => F.main,
+        insets: () => ({ top: tbl.tHead?.offsetHeight || 0 }),
+        onOpen: p => { const e = byPath.get(p); if (!e) return false; openEntry(e); return true; },
+      });
+      content = [tbl, more ? h('div', { class: 'fv-more' }, `… ${more} more entries in this folder`) : null];
     }
     viewer(h('div', {}, head, h('div', { class: 'fv-body fv-folderbody' }, content)));
     F.main.scrollTop = 0;
@@ -1043,6 +1071,7 @@
     // rows of the tree on the left (.fv-list) and the path line / folder table of the pane — both inside .fv
     if (el && S.page === 'files' && el.closest('.fv')) { qEl = el; qMove = performance.now(); }
   }, { passive: true, capture: true });
+  // keys-lint: allow pipette gesture — Q inside a field grabs only after a pointer move (kernel qbar.pipette, window capture)
   addEventListener('keydown', ev => {
     if (!ev.target?.closest?.('input,textarea,select') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if ((ev.key === 'q' || ev.key === 'Q') && !ev.repeat && S.page === 'files'

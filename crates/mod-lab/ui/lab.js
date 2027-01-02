@@ -16,12 +16,15 @@
 (function () {
   'use strict';
 
+  // the page's keys (ADR 0068): registered at script load in scope `page:lab`, so the `?` sheet and the Keyboard tab
+  // list them from anywhere; they fire only while the page shows (the functions are hoisted, defined further down)
   const KEYS = (window.ui || {}).keys;
   if (KEYS) {
-    KEYS.register({ id: 'lab.prev', combo: 'ArrowLeft' });
-    KEYS.register({ id: 'lab.next', combo: 'ArrowRight' });
-    KEYS.register({ id: 'lab.flip', combo: 'p' });
-    KEYS.register({ id: 'lab.select_all', combo: 'mod+a' });
+    const on = () => L.visible && L.root && L.root.isConnected;
+    KEYS.register({ id: 'lab.prev', combo: ['ArrowLeft', 'ArrowUp'], label: 'lab.key.prev', scope: 'page:lab', repeat: true, when: on, run: e => { e.preventDefault(); step(-1); } });
+    KEYS.register({ id: 'lab.next', combo: ['ArrowRight', 'ArrowDown'], label: 'lab.key.next', scope: 'page:lab', repeat: true, when: on, run: e => { e.preventDefault(); step(1); } });
+    KEYS.register({ id: 'lab.flip', combo: 'p', label: 'lab.key.flip', scope: 'page:lab', when: on, run: e => { e.preventDefault(); togglePeek(); } });
+    KEYS.register({ id: 'lab.select_all', combo: 'mod+a', label: 'lab.key.select_all', scope: 'page:lab', typing: false, when: on, run: e => { e.preventDefault(); selectAll(); } });
   }
   const K = id => (KEYS && KEYS.display(id)) || id;
   const MOD = () => (KEYS ? KEYS.MOD : '⌘');
@@ -1106,14 +1109,6 @@
   }
 
   // ── keys ─────────────────────────────────────────────────────────────────────────────────────
-  const typing = tg => tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName));
-  function onKey(e) {
-    if (!L.visible || !L.root || !L.root.isConnected || typing(e.target)) return;
-    if ((e.key === 'a' || e.key === 'A') && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); selectAll(); return; }
-    if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); togglePeek(); return; }
-    const dir = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
-    if (dir && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); step(dir); }
-  }
   /** The source picture a run was made from → selects it, or false. */
   function showSourceOf(run) {
     const c = cur(), s = curSubj();
@@ -1184,7 +1179,6 @@
     L.ws.tray = L.ws.tray.filter(it => !it.gone);
     if (!cur() && L.ws.tray.length) L.ws.cur = keyOf(L.ws.tray[0]);
     new MutationObserver(() => { if (L.visible && !L.root.isConnected) leave(); }).observe($('#view'), { childList: true });
-    document.addEventListener('keydown', onKey);
     document.addEventListener('ui:undone', ev => {
       const ents = (ev.detail && ev.detail.entities) || [];
       L.ws.tray.filter(it => it.k === 'row' && ents.includes(it.entity)).forEach(it => refreshSubject(it.entity, it.row));
